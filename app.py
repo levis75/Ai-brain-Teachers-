@@ -449,19 +449,39 @@ with tab4:
     vid_topic = st.text_input("🔍 Mada ya Kutafutia Video:", value=st.session_state.subject_area)
     if st.button("▶️ Tafuta & Cheza Video za Kufundishia", use_container_width=True):
         if vid_topic.strip():
-            with st.spinner("🎬 Inaandaa video na mwongozo wa kufundishia..."):
+            with st.spinner("🎬 Inatafuta video halisi za kufundishia..."):
+                import yt_dlp, urllib.parse
+                yt_domain = "www." + "youtube.com"
+                found_urls = []
+                try:
+                    ydl_opts = {"quiet": True, "extract_flat": True, "noplaylist": True}
+                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                        info = ydl.extract_info(f"ytsearch3:{vid_topic} {edu_level} lesson", download=False)
+                        for entry in info.get("entries", []):
+                            vid_id = entry.get("id", "")
+                            if vid_id:
+                                v_url = urllib.parse.urlunparse(("https", yt_domain, "/watch", "", urllib.parse.urlencode({"v": vid_id}), ""))
+                                found_urls.append((entry.get("title", "Video Lesson"), v_url))
+                except Exception:
+                    pass
+                st.session_state.found_yt_videos = found_urls
                 st.session_state.active_vid_topic = vid_topic.strip()
+
                 v_prompt = f"You are an Educational Media Specialist for {country} ({edu_level}), assisting {st.session_state.full_name} ({teacher_role}). Topic: {vid_topic}. Language: {pref_lang}. Give 3 short, practical bullet points on how the teacher should pause and explain key concepts while showing these videos in class. Write in {pref_lang}."
                 vr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": v_prompt}], temperature=0.2, max_tokens=900)
                 st.session_state.vid_guide_out = vr.choices[0].message.content
-    if st.session_state.get("active_vid_topic"):
+
+    if st.session_state.get("found_yt_videos"):
+        for v_title, v_link in st.session_state.found_yt_videos:
+            st.markdown(f"**🎥 {v_title}**")
+            st.video(v_link)
+    elif st.session_state.get("active_vid_topic"):
         import urllib.parse
-        q_yt = f"{st.session_state.active_vid_topic} {edu_level} lesson"
         yt_domain = "www." + "youtube.com"
-        embed_src = urllib.parse.urlunparse(("https", yt_domain, "/embed", "", urllib.parse.urlencode({"listType": "search", "list": q_yt}), ""))
-        yt_direct = urllib.parse.urlunparse(("https", yt_domain, "/results", "", urllib.parse.urlencode({"search_query": q_yt}), ""))
-        st.components.v1.iframe(embed_src, height=320)
-        st.link_button(f"📺 Fungua Video Zaidi za '{st.session_state.active_vid_topic}' Kwenye YouTube", yt_direct, use_container_width=True)
+        q_fb = f"{st.session_state.active_vid_topic} {edu_level} lesson"
+        yt_direct = urllib.parse.urlunparse(("https", yt_domain, "/results", "", urllib.parse.urlencode({"search_query": q_fb}), ""))
+        st.link_button(f"📺 Fungua Video za '{st.session_state.active_vid_topic}' Moja Kwa Moja Kwenye YouTube", yt_direct, use_container_width=True)
+
     if "vid_guide_out" in st.session_state:
         st.markdown("---")
         st.markdown(st.session_state.vid_guide_out)
