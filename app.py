@@ -5,48 +5,63 @@ from PIL import Image
 import io, base64, json, sqlite3, hashlib, os, re
 
 st.set_page_config(page_title="AI Brain Teachers — Global Role-Aware Educator Co-Pilot", page_icon="👩‍🏫", layout="wide")
+def get_teacher_bg():
+    if os.path.exists("file_000000004bf48210942a39d7a4863892.png"):
+        with open("file_000000004bf48210942a39d7a4863892.png", "rb") as f:
+            b64_img = base64.b64encode(f.read()).decode("utf-8")
+        return f"""
+        [data-testid="stAppViewContainer"], .stApp {{
+            background-image: linear-gradient(rgba(7, 11, 20, 0.30), rgba(15, 23, 42, 0.38)),
+                              url("data:image/png;base64,{b64_img}") !important;
+            background-size: cover !important;
+            background-position: center !important;
+            background-attachment: fixed !important;
+        }}
+        """
+    return """
+    [data-testid="stAppViewContainer"], .stApp {
+        background: radial-gradient(circle at top right, #1E1B4B 0%, #0F172A 45%, #050811 100%) !important;
+    }
+    """
 
-st.markdown("""
+st.markdown(f"""
 <style>
-[data-testid="stAppViewContainer"], .stApp {
-    background: radial-gradient(circle at top right, #1E1B4B 0%, #0F172A 45%, #050811 100%) !important;
-}
-[data-testid="stHeader"] { background: rgba(0,0,0,0) !important; }
-[data-testid="stMainBlockContainer"] {
-    background: rgba(15, 23, 42, 0.88);
-    backdrop-filter: blur(8px);
+{get_teacher_bg()}
+[data-testid="stHeader"] {{ background: rgba(0,0,0,0) !important; }}
+[data-testid="stMainBlockContainer"] {{
+    background: rgba(15, 23, 42, 0.84);
+    backdrop-filter: blur(6px);
     border-radius: 20px;
     padding: 1.8rem;
     margin-top: 1rem;
     border: 1px solid rgba(56, 189, 248, 0.55);
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
-}
-h1, h2, h3, label, p, li, td, th { color: #F8FAFC !important; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
-h1, h2 {
+}}
+h1, h2, h3, label, p, li, td, th {{ color: #F8FAFC !important; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }}
+h1, h2 {{
     background: linear-gradient(90deg, #38BDF8, #34D399, #FBBF24);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     text-shadow: none !important;
     font-weight: 800 !important;
-}
-div.stButton > button {
+}}
+div.stButton > button {{
     background: linear-gradient(135deg, #0284C7 0%, #059669 50%, #4F46E5 100%);
     color: #FFFFFF !important;
     border: 1px solid rgba(255, 255, 255, 0.25);
     border-radius: 14px;
     font-weight: 700;
-}
-.role-card {
-    background: rgba(15, 23, 42, 0.92);
+}}
+.role-card {{
+    background: rgba(15, 23, 42, 0.90);
     border: 1px solid rgba(52, 211, 153, 0.5);
     border-left: 5px solid #34D399;
     border-radius: 16px;
     padding: 16px 20px;
     margin-bottom: 14px;
-}
+}}
 </style>
 """, unsafe_allow_html=True)
-
 client = Groq(api_key=st.secrets["GROQ_API_KEY"])
 
 def process_avatar(uploaded_file):
