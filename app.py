@@ -408,29 +408,36 @@ with tab3:
         st.download_button("🖨️ Pakua Somo & Kazi ya Wanafunzi Tayari Ku-Print (.TXT)", data=st.session_state.lesson_out.encode("utf-8"), file_name=f"Lesson_{prep_subj.replace(' ','_')}.txt", mime="text/plain", use_container_width=True)
 
 with tab4:
-    st.subheader("🎬 Auto Teaching Videos & Visual Lesson Guide")
-    st.caption("Andika mada unayofundisha na AI itakupatia mwongozo wa video bora za kufundishia darasani pamoja na viungo vya YouTube.")
+    st.subheader("🎬 Auto Teaching Videos (Cheza Video Moja Kwa Moja Darasani)")
+    st.caption("Andika mada unayofundisha na mfumo utaleta video halisi za elimu zinazocheza moja kwa moja hapa.")
     vid_topic = st.text_input("🔍 Mada ya Kutafutia Video:", value=st.session_state.subject_area)
-    if st.button("▶️ Tafuta Video & Mwongozo wa Kufundishia", use_container_width=True):
+    if st.button("▶️ Tafuta & Cheza Video za Kufundishia", use_container_width=True):
         if vid_topic.strip():
-            with st.spinner("🎬 AI inaandaa orodha ya video za kufundishia..."):
-                v_prompt = f"""
-                You are an Educational Media Specialist for {country} ({edu_level}), assisting {st.session_state.full_name} ({teacher_role}).
-                Topic: **{vid_topic}** | Preferred Language: **{pref_lang}**.
-                Provide 4 specific educational video lessons a teacher should use to teach this exact topic in class:
-                For each video lesson, give:
-                1. **Video Lesson Title & Exact Search Query**
-                2. **Key Concepts Students Will See**
-                3. **How the Teacher Should Pause & Explain During Class**
-                Write clearly in {pref_lang}.
-                """
-                vr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": v_prompt}], temperature=0.2, max_tokens=1500)
+            with st.spinner("🎬 Inatafuta video halisi za kufundishia..."):
+                import urllib.request, urllib.parse
+                q_str = urllib.parse.quote(f"{vid_topic} {edu_level} lesson tutorial")
+                req = urllib.request.Request(f"https://youtube.com{q_str}", headers={"User-Agent": "Mozilla/5.0"})
+                try:
+                    html_yt = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", errors="ignore")
+                    vid_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html_yt)))[:4]
+                    st.session_state.yt_video_ids = vid_ids
+                except Exception as e:
+                    st.warning(f"⚠️ Tatizo la mtandao: {e}")
+
+                v_prompt = f"You are an Educational Media Specialist for {country} ({edu_level}), assisting {st.session_state.full_name} ({teacher_role}). Topic: {vid_topic}. Language: {pref_lang}. Give 3 short, practical bullet points on how the teacher should pause and explain key concepts while showing these videos in class. Write in {pref_lang}."
+                vr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": v_prompt}], temperature=0.2, max_tokens=900)
                 st.session_state.vid_guide_out = vr.choices[0].message.content
-                st.session_state.vid_query_clean = f"{vid_topic} {edu_level} lesson"
+
+    if "yt_video_ids" in st.session_state and st.session_state.yt_video_ids:
+        for idx_v, vid_id in enumerate(st.session_state.yt_video_ids, 1):
+            st.markdown(f"**🎥 Video ya {idx_v}:**")
+            st.video(f"https://youtube.com{vid_id}")
+    elif "yt_video_ids" in st.session_state:
+        q_fallback = urllib.parse.quote(f"{vid_topic} {edu_level} lesson")
+        st.link_button(f"📺 Tazama Video za '{vid_topic}' Kwenye YouTube", f"https://youtube.com{q_fallback}", use_container_width=True)
 
     if "vid_guide_out" in st.session_state:
-        q_encoded = st.session_state.get("vid_query_clean", vid_topic).replace(" ", "+")
-        st.link_button(f"📺 Fungua Video za '{vid_topic}' Moja Kwa Moja Kwenye YouTube", f"https://youtube.com{q_encoded}", use_container_width=True)
+        st.markdown("---")
         st.markdown(st.session_state.vid_guide_out)
 with tab5:
     st.subheader("🚀 Jifunze Ujuzi Mpya (Teacher Professional Upskilling)")
