@@ -458,8 +458,9 @@ with tab4:
     if st.session_state.get("active_vid_topic"):
         import urllib.parse
         q_yt = urllib.parse.quote_plus(f"{st.session_state.active_vid_topic} {edu_level} lesson")
-        embed_src = "https://" + "https://youtube.com" + q_yt
-        yt_direct = "https://" + "https://youtube.com" + q_yt
+        embed_src = "https://youtube.com" + q_yt
+        yt_direct = "https://youtube.com" + q_yt
+        
         st.components.v1.iframe(embed_src, height=320)
         st.link_button(f"📺 Fungua Video Zaidi za '{st.session_state.active_vid_topic}' Kwenye YouTube", yt_direct, use_container_width=True)
 
