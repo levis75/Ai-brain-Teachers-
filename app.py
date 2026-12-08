@@ -2,7 +2,6 @@ import streamlit as st
 from groq import Groq
 import pandas as pd
 from PIL import Image
-from duckduckgo_search import DDGS
 import io, base64, json, sqlite3, hashlib, os, re
 
 st.set_page_config(page_title="AI Brain Teachers — Global Role-Aware Educator Co-Pilot", page_icon="👩‍🏫", layout="wide")
