@@ -406,7 +406,6 @@ with tab3:
     if "lesson_out" in st.session_state:
         st.markdown(st.session_state.lesson_out)
         st.download_button("🖨️ Pakua Somo & Kazi ya Wanafunzi Tayari Ku-Print (.TXT)", data=st.session_state.lesson_out.encode("utf-8"), file_name=f"Lesson_{prep_subj.replace(' ','_')}.txt", mime="text/plain", use_container_width=True)
-
 with tab4:
     st.subheader("🎬 Auto Teaching Videos (Cheza Video Moja Kwa Moja Darasani)")
     st.caption("Andika mada unayofundisha na mfumo utaleta video halisi za elimu zinazocheza moja kwa moja hapa.")
@@ -415,8 +414,9 @@ with tab4:
         if vid_topic.strip():
             with st.spinner("🎬 Inatafuta video halisi za kufundishia..."):
                 import urllib.request, urllib.parse
-                q_str = urllib.parse.quote(f"{vid_topic} {edu_level} lesson tutorial")
-                req = urllib.request.Request(f"https://youtube.com{q_str}", headers={"User-Agent": "Mozilla/5.0"})
+                q_str = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson tutorial")
+                yt_search_url = "https://youtube.com" + q_str
+                req = urllib.request.Request(yt_search_url, headers={"User-Agent": "Mozilla/5.0"})
                 try:
                     html_yt = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", errors="ignore")
                     vid_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html_yt)))[:4]
@@ -431,10 +431,11 @@ with tab4:
     if "yt_video_ids" in st.session_state and st.session_state.yt_video_ids:
         for idx_v, vid_id in enumerate(st.session_state.yt_video_ids, 1):
             st.markdown(f"**🎥 Video ya {idx_v}:**")
-            st.video(f"https://youtube.com{vid_id}")
+            st.video("https://youtube.com" + vid_id)
     elif "yt_video_ids" in st.session_state:
-        q_fallback = urllib.parse.quote(f"{vid_topic} {edu_level} lesson")
-        st.link_button(f"📺 Tazama Video za '{vid_topic}' Kwenye YouTube", f"https://youtube.com{q_fallback}", use_container_width=True)
+        import urllib.parse
+        q_fallback = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson")
+        st.link_button(f"📺 Tazama Video za '{vid_topic}' Kwenye YouTube", "https://youtube.com" + q_fallback, use_container_width=True)
 
     if "vid_guide_out" in st.session_state:
         st.markdown("---")
