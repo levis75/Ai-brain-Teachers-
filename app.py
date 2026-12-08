@@ -457,8 +457,9 @@ with tab4:
     if st.session_state.get("active_vid_topic"):
         import urllib.parse
         q_yt = f"{st.session_state.active_vid_topic} {edu_level} lesson"
-        embed_src = urllib.parse.urlunparse(("https", "https://youtube.com", "/embed", "", urllib.parse.urlencode({"listType": "search", "list": q_yt}), ""))
-        yt_direct = urllib.parse.urlunparse(("https", "https://youtube.com", "/results", "", urllib.parse.urlencode({"search_query": q_yt}), ""))
+        yt_domain = "www." + "youtube.com"
+        embed_src = urllib.parse.urlunparse(("https", yt_domain, "/embed", "", urllib.parse.urlencode({"listType": "search", "list": q_yt}), ""))
+        yt_direct = urllib.parse.urlunparse(("https", yt_domain, "/results", "", urllib.parse.urlencode({"search_query": q_yt}), ""))
         st.components.v1.iframe(embed_src, height=320)
         st.link_button(f"📺 Fungua Video Zaidi za '{st.session_state.active_vid_topic}' Kwenye YouTube", yt_direct, use_container_width=True)
     if "vid_guide_out" in st.session_state:
