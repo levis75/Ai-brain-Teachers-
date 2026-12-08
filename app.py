@@ -415,27 +415,30 @@ with tab4:
             with st.spinner("🎬 Inatafuta video halisi za kufundishia..."):
                 import urllib.request, urllib.parse
                 q_str = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson tutorial")
-                yt_search_url = "https://youtube.com" + q_str
-                req = urllib.request.Request(yt_search_url, headers={"User-Agent": "Mozilla/5.0"})
+                yt_base = "https://www." + "youtube.com"
+                yt_search_url = yt_base + "/results?search_query=" + q_str
                 try:
-                    html_yt = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", errors="ignore")
+                    req = urllib.request.Request(yt_search_url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+                    html_yt = urllib.request.urlopen(req, timeout=12).read().decode("utf-8", errors="ignore")
                     vid_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', html_yt)))[:4]
                     st.session_state.yt_video_ids = vid_ids
-                except Exception as e:
-                    st.warning(f"⚠️ Tatizo la mtandao: {e}")
+                except Exception:
+                    st.session_state.yt_video_ids = []
 
                 v_prompt = f"You are an Educational Media Specialist for {country} ({edu_level}), assisting {st.session_state.full_name} ({teacher_role}). Topic: {vid_topic}. Language: {pref_lang}. Give 3 short, practical bullet points on how the teacher should pause and explain key concepts while showing these videos in class. Write in {pref_lang}."
                 vr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": v_prompt}], temperature=0.2, max_tokens=900)
                 st.session_state.vid_guide_out = vr.choices[0].message.content
 
     if "yt_video_ids" in st.session_state and st.session_state.yt_video_ids:
+        yt_watch = "https://www." + "https://youtube.com"
         for idx_v, vid_id in enumerate(st.session_state.yt_video_ids, 1):
             st.markdown(f"**🎥 Video ya {idx_v}:**")
-            st.video("https://youtube.com" + vid_id)
+            st.video(yt_watch + vid_id)
     elif "yt_video_ids" in st.session_state:
         import urllib.parse
-        q_fallback = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson")
-        st.link_button(f"📺 Tazama Video za '{vid_topic}' Kwenye YouTube", "https://youtube.com" + q_fallback, use_container_width=True)
+        q_fb = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson")
+        yt_fb_url = "https://www." + "https://youtube.com" + q_fb
+        st.link_button(f"📺 Fungua Video za '{vid_topic}' Moja Kwa Moja Kwenye YouTube", yt_fb_url, use_container_width=True)
 
     if "vid_guide_out" in st.session_state:
         st.markdown("---")
