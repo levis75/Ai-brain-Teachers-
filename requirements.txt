@@ -2,4 +2,5 @@ streamlit
 groq
 pandas
 pillow
-duckduckgo-search
+yt-dlp
+
