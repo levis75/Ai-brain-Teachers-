@@ -449,44 +449,19 @@ with tab4:
     vid_topic = st.text_input("🔍 Mada ya Kutafutia Video:", value=st.session_state.subject_area)
     if st.button("▶️ Tafuta & Cheza Video za Kufundishia", use_container_width=True):
         if vid_topic.strip():
-            with st.spinner("🎬 Inatafuta video halisi za kufundishia..."):
-                import urllib.request, urllib.parse
-                q_str = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson")
-                found_ids = []
-                api_mirrors = [
-                    "https://nadeko.net" + q_str,
-                    "https://nerdvpn.de" + q_str,
-                    "https://kavin.rocks" + q_str
-                ]
-                for api_u in api_mirrors:
-                    try:
-                        req = urllib.request.Request(api_u, headers={"User-Agent": "Mozilla/5.0"})
-                        raw_res = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8"))
-                        items = raw_res.get("items", raw_res) if isinstance(raw_res, dict) else raw_res
-                        for it in items:
-                            vid = it.get("videoId") or (it.get("url", "").split("v=")[-1] if "v=" in it.get("url", "") else "")
-                            if len(vid) == 11 and vid not in found_ids:
-                                found_ids.append(vid)
-                            if len(found_ids) >= 4:
-                                break
-                        if found_ids:
-                            break
-                    except Exception:
-                        continue
-                st.session_state.yt_video_ids = found_ids
-
+            with st.spinner("🎬 Inaandaa video na mwongozo wa kufundishia..."):
+                st.session_state.active_vid_topic = vid_topic.strip()
                 v_prompt = f"You are an Educational Media Specialist for {country} ({edu_level}), assisting {st.session_state.full_name} ({teacher_role}). Topic: {vid_topic}. Language: {pref_lang}. Give 3 short, practical bullet points on how the teacher should pause and explain key concepts while showing these videos in class. Write in {pref_lang}."
                 vr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": v_prompt}], temperature=0.2, max_tokens=900)
                 st.session_state.vid_guide_out = vr.choices[0].message.content
 
-    if st.session_state.get("yt_video_ids"):
-        for idx_v, vid_id in enumerate(st.session_state.yt_video_ids, 1):
-            st.markdown(f"**🎥 Video ya {idx_v}:**")
-            st.components.v1.iframe(f"https://youtube-nocookie.com{vid_id}", height=250)
-    elif "yt_video_ids" in st.session_state:
+    if st.session_state.get("active_vid_topic"):
         import urllib.parse
-        q_fb = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson")
-        st.link_button(f"📺 Fungua Video za '{vid_topic}' Moja Kwa Moja Kwenye YouTube", f"https://youtube.com{q_fb}", use_container_width=True)
+        q_yt = urllib.parse.quote_plus(f"{st.session_state.active_vid_topic} {edu_level} lesson")
+        embed_src = "https://" + "https://youtube.com" + q_yt
+        yt_direct = "https://" + "https://youtube.com" + q_yt
+        st.components.v1.iframe(embed_src, height=320)
+        st.link_button(f"📺 Fungua Video Zaidi za '{st.session_state.active_vid_topic}' Kwenye YouTube", yt_direct, use_container_width=True)
 
     if "vid_guide_out" in st.session_state:
         st.markdown("---")
