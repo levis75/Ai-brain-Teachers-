@@ -408,30 +408,30 @@ with tab3:
         st.download_button("🖨️ Pakua Somo & Kazi ya Wanafunzi Tayari Ku-Print (.TXT)", data=st.session_state.lesson_out.encode("utf-8"), file_name=f"Lesson_{prep_subj.replace(' ','_')}.txt", mime="text/plain", use_container_width=True)
 
 with tab4:
-    st.subheader("🎬 Auto Teaching Videos (Video za Kufundishia Darasani)")
-    st.caption("Andika mada unayofundisha na mfumo utaleta video halisi za mafunzo moja kwa moja.")
+    st.subheader("🎬 Auto Teaching Videos & Visual Lesson Guide")
+    st.caption("Andika mada unayofundisha na AI itakupatia mwongozo wa video bora za kufundishia darasani pamoja na viungo vya YouTube.")
     vid_topic = st.text_input("🔍 Mada ya Kutafutia Video:", value=st.session_state.subject_area)
-    if st.button("▶️ Tafuta & Onyesha Video za Kufundishia", use_container_width=True):
+    if st.button("▶️ Tafuta Video & Mwongozo wa Kufundishia", use_container_width=True):
         if vid_topic.strip():
-            with st.spinner("🎬 Inatafuta video bora za elimu..."):
-                try:
-                    query = f"{vid_topic} {edu_level} lesson tutorial"
-                    v_results = list(DDGS().videos(query, max_results=5))
-                    st.session_state.found_videos = v_results
-                except Exception as e:
-                    st.warning(f"⚠️ Imeshindwa kuvuta video moja kwa moja sasa: {e}")
+            with st.spinner("🎬 AI inaandaa orodha ya video za kufundishia..."):
+                v_prompt = f"""
+                You are an Educational Media Specialist for {country} ({edu_level}), assisting {st.session_state.full_name} ({teacher_role}).
+                Topic: **{vid_topic}** | Preferred Language: **{pref_lang}**.
+                Provide 4 specific educational video lessons a teacher should use to teach this exact topic in class:
+                For each video lesson, give:
+                1. **Video Lesson Title & Exact Search Query**
+                2. **Key Concepts Students Will See**
+                3. **How the Teacher Should Pause & Explain During Class**
+                Write clearly in {pref_lang}.
+                """
+                vr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": v_prompt}], temperature=0.2, max_tokens=1500)
+                st.session_state.vid_guide_out = vr.choices[0].message.content
+                st.session_state.vid_query_clean = f"{vid_topic} {edu_level} lesson"
 
-    if "found_videos" in st.session_state and st.session_state.found_videos:
-        for v in st.session_state.found_videos:
-            v_title = v.get("title", "Educational Video")
-            v_url = v.get("content", "")
-            st.markdown(f"#### 🎥 {v_title}")
-            if v_url:
-                try:
-                    st.video(v_url)
-                except Exception:
-                    st.markdown(f"🔗 [Tazama Video Hapa]({v_url})")
-
+    if "vid_guide_out" in st.session_state:
+        q_encoded = st.session_state.get("vid_query_clean", vid_topic).replace(" ", "+")
+        st.link_button(f"📺 Fungua Video za '{vid_topic}' Moja Kwa Moja Kwenye YouTube", f"https://youtube.com{q_encoded}", use_container_width=True)
+        st.markdown(st.session_state.vid_guide_out)
 with tab5:
     st.subheader("🚀 Jifunze Ujuzi Mpya (Teacher Professional Upskilling)")
     st.caption("Chagua au andika ujuzi wowote mpya unaotaka kujifunza ili uwe mwalimu bora zaidi.")
