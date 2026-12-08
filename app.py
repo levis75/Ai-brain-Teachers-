@@ -265,30 +265,45 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
 ])
 
 with tab1:
-    st.subheader(f"📋 Kituo cha Majukumu: {teacher_role} ({country} — {edu_level})")
-    st.caption("AI inajua majukumu yote ya cheo chako kulingana na sheria na mtaala wa nchi yako.")
-    duty_task = st.text_area("✍️ Andika unachohitaji kufanya katika wadhifa wako (au acha wazi upate mwongozo kamili wa majukumu yako ya leo):", height=85)
-    if st.button(f"⚡ Tekeleza Kazi ya {teacher_role} Kulingana na {country}", use_container_width=True):
+    with tab1:
+    st.subheader(f"📋 Kituo cha Kazi: {teacher_role} ({country} — {edu_level})")
+    st.caption("AI inajua kazi zote za cheo chako na inahifadhi hatua zako ili uendelee pale ulipoachia.")
+
+    if "active_duty_doc" not in st.session_state:
+        st.session_state.active_duty_doc = ""
+    if "active_duty_title" not in st.session_state:
+        st.session_state.active_duty_title = f"{teacher_role} - {country}"
+
+    duty_task = st.text_area("✍️ Andika kazi unayotaka AI ikufanyie au iongeze kwenye kazi yako iliyopo:", height=85)
+    if st.button(f"⚡ Tekeleza / Endeleza Kazi ya {teacher_role}", use_container_width=True):
+        prev_context = f"\n\nEXISTING SAVED WORK TO CONTINUE FROM:\n{st.session_state.active_duty_doc}" if st.session_state.active_duty_doc else ""
         role_prompt = f"""
-        You are an expert School Governance & Educational Operations AI for {st.session_state.school_name} in {country} ({edu_level}).
-        Educator: {st.session_state.full_name} | Official Role: **{teacher_role}** | Subject Area: {st.session_state.subject_area}.
-        Preferred Language: **{pref_lang}**.
-        Specific Request: "{duty_task if duty_task.strip() else 'Provide complete daily/weekly operational duties, official templates, and actionable checklist for my exact role in this country and school level.'}"
+        You are an expert School Operations & Governance AI executing the real duties of a **{teacher_role}** at {st.session_state.school_name} in {country} ({edu_level}).
+        Educator: {st.session_state.full_name} | Subject Area: {st.session_state.subject_area} | Language: {pref_lang}.
+        Task Request: "{duty_task if duty_task.strip() else f'Execute complete daily/weekly operational duties, official registers, reports, and templates required of a {teacher_role} in {country}.'}"
+        {prev_context}
 
-        INSTRUCTIONS:
-        1. Reason from first principles according to the official education policies and school structure of {country} at {edu_level}.
-        2. Deliver complete, ready-to-use official documents, registers, duty reports, departmental plans, or mentorship checklists tailored strictly to a **{teacher_role}**.
-        3. Write fluently in **{pref_lang}**.
+        RULES:
+        1. Act directly as an expert assistant performing the exact administrative and academic tasks of a **{teacher_role}** in {country} (e.g., for Class Teacher: attendance tracking, student welfare/discipline logs, parent communication, class academic tracking; for Senior Teacher: teacher mentorship, quality assurance, lesson observation; for HoD: syllabus coverage audits, departmental exams & requisitions; for ToD: weekly school duty reports).
+        2. If existing work is provided above, seamlessly continue, update, or expand from where the teacher left off without losing previous progress.
+        3. Respond fluently in **{pref_lang}**.
         """
-        with st.spinner(f"AI inaandaa majukumu na nyaraka za {teacher_role}..."):
-            rr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": role_prompt}], temperature=0.2, max_tokens=2200)
-            st.session_state.role_output = rr.choices[0].message.content
-            save_teacher_work(st.session_state.login_id, f"📋 [{teacher_role}] {country} - {edu_level}", st.session_state.role_output)
+        with st.spinner(f"AI inafanya kazi ya {teacher_role}..."):
+            rr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": role_prompt}], temperature=0.2, max_tokens=2400)
+            st.session_state.active_duty_doc = rr.choices[0].message.content
+            save_teacher_work(st.session_state.login_id, f"📋 [{teacher_role}] {duty_task[:30] or country}", st.session_state.active_duty_doc)
+            st.success("✅ Kazi imetekelezwa na kuhifadhiwa! Unaweza kurudi muda wowote na kuendelea pale ulipoachia.")
 
-    if "role_output" in st.session_state:
-        st.markdown(st.session_state.role_output)
-        st.download_button("🖨️ Pakua Nyaraka ya Majukumu (.TXT)", data=st.session_state.role_output.encode("utf-8"), file_name=f"{teacher_role.replace(' ','_')}_Duties.txt", mime="text/plain", use_container_width=True)
-
+    if st.session_state.active_duty_doc:
+        st.markdown("---")
+        st.markdown(st.session_state.active_duty_doc)
+        c_dl, c_clr = st.columns(2)
+        with c_dl:
+            st.download_button("🖨️ Pakua Kazi Hii (.TXT)", data=st.session_state.active_duty_doc.encode("utf-8"), file_name=f"{teacher_role.replace(' ','_')}_Work.txt", mime="text/plain", use_container_width=True)
+        with c_clr:
+            if st.button("🆕 Anza Kazi Mpya Safi", use_container_width=True):
+                st.session_state.active_duty_doc = ""
+                st.rerun()
 with tab2:
     st.subheader("🧠 Pre-Class AI Coach, Sauti & Snap-Solve (Piga Picha Kazi Yoyote)")
     st.caption("Uliza swali gumu kabla ya kuingia darasani, zungumza kwa sauti, au pakia picha ya swali/kazi yoyote AI ikutatue hatua kwa hatua.")
@@ -360,52 +375,75 @@ with tab2:
         with st.chat_message(msg["role"], avatar="👨‍🏫" if msg["role"] == "user" else "🧠"):
             st.markdown(msg["content"])
 with tab3:
-    st.subheader("📚 Lesson Prep, Auto-Next Lesson & Student Practice Assessment")
+    st.subheader("📚 Lesson Prep, Practicals, Labeled Diagrams & Auto-Next Lesson")
     lc1, lc2, lc3 = st.columns(3)
     with lc1:
         prep_subj = st.text_input("📘 Somo / Course:", value=st.session_state.subject_area)
     with lc2:
         prep_class = st.text_input("🏫 Darasa / Mwaka:", value="Grade 8 / Form 3 / Year 1")
     with lc3:
-        prep_dur = st.text_input("⏱️ Muda wa Kipindi:", value="40 Minutes")
+        prep_dur = st.text_input("⏱️ Muda wa Kipindi:", value="80 Minutes (Double Practical)" if "Lab" in st.session_state.get("last_prep_type", "") else "40 Minutes")
 
-    current_topic = st.text_area("🎯 Mada ya Leo (Current Topic / Sub-topic):", height=80)
-    prep_type = st.selectbox("📑 Chagua Unachotaka Kuandaa:", [
-        "Complete Lesson Plan + Chalkboard Notes + Student Classwork Assessment",
-        "Termly Scheme of Work (Kulingana na Mtaala wa Nchi)",
-        "Student Practice Assessment / Classwork Assignment + Marking Key Only",
-        "Detailed Lecture / Classroom Teaching Notes"
-    ])
+    current_topic = st.text_area("🎯 Mada ya Leo (Current Topic / Practical Experiment):", height=80)
+    opt_l1, opt_l2 = st.columns([2, 1])
+    with opt_l1:
+        prep_type = st.selectbox("📑 Chagua Unachotaka Kuandaa:", [
+            "Complete Lesson Plan + Labeled Chalkboard Notes + Student Practice",
+            "Practical Lesson / Lab & Workshop Demonstration + Observation Table",
+            "Detailed Classroom Teaching Notes with Well-Labeled Diagrams",
+            "Termly Scheme of Work (Kulingana na Mtaala wa Nchi)",
+            "Student Practice Assessment / Classwork Assignment + Marking Key"
+        ])
+        st.session_state.last_prep_type = prep_type
+    with opt_l2:
+        st.write("")
+        include_labeled_diag = st.checkbox("🖼️ Weka Michoro Yenye Lebo (Notes / Apparatus)", value=True)
 
     pb1, pb2 = st.columns(2)
-    btn_prep_now = pb1.button("✨ Andaa Somo la Leo & Kazi ya Wanafunzi", use_container_width=True)
-    btn_next_lesson = pb2.button("⏭️ AUTO-PREPARE SOMO LINALOFUATA (Next Lesson)", use_container_width=True)
+    btn_prep_now = pb1.button("✨ Andaa Somo / Practical ya Leo", use_container_width=True)
+    btn_next_lesson = pb2.button("⏭️ AUTO-PREPARE SOMO LINALOFUATA", use_container_width=True)
 
     if (btn_prep_now or btn_next_lesson) and current_topic.strip():
         is_next = btn_next_lesson
-        task_directive = f"Based on the topic just taught ('{current_topic}'), logically deduce the NEXT sequential syllabus topic in {country} ({edu_level}) for {prep_subj}, and prepare a complete Lesson Plan, Teaching Notes, and Student Practice Assessment for that NEXT lesson!" if is_next else f"Prepare a complete, curriculum-aligned {prep_type} for the topic: '{current_topic}'."
+        is_prac = "Practical" in prep_type
+        diag_instruction = f"VISUAL DIAGRAM RULE: Reason strictly from the subject ({prep_subj}) and topic ({current_topic}). Synthesize 1 or 2 clean, accurate, well-labeled inline SVG diagrams (width='640' height='280' viewBox='0 0 640 280') on a white background (<rect width='640' height='280' fill='#ffffff' stroke='#000000' stroke-width='2'/>) showing the exact biological/scientific structure or laboratory/workshop apparatus setup with clear pointer lines and text labels. Wrap each SVG strictly between [[SVG_START]] and [[SVG_END]]!" if include_labeled_diag else "DO NOT include any [[SVG_START]] tags."
+        prac_instruction = "PRACTICAL LESSON REQUIREMENTS: Structure this as a hands-on Practical Class including: (1) Complete List of Apparatus, Reagents, Tools & Materials Needed, (2) Mandatory Lab/Workshop Safety Precautions, (3) Step-by-Step Experimental/Practical Procedure, (4) Blank Markdown Observation/Data Table for students to record findings, and (5) Expected Practical Results, Analysis Questions & Teacher's Answer Key." if is_prac else "Include official curriculum Lesson Development (Introduction, Body, Conclusion), Chalkboard Teaching Notes, Student Practice Questions, and Teacher's Answer Key."
+        task_directive = f"Deduce the NEXT sequential syllabus topic after '{current_topic}' in {country} ({edu_level}) for {prep_subj}, and prepare a complete lesson/practical for that NEXT topic!" if is_next else f"Prepare a complete, curriculum-aligned {prep_type} for the topic: '{current_topic}'."
+
         prep_prompt = f"""
         You are a Senior Curriculum Specialist & Master Educator for {st.session_state.school_name} ({country} — {edu_level}), assisting {st.session_state.full_name} ({teacher_role}).
         Subject: {prep_subj} | Class: {prep_class} | Duration: {prep_dur} | Language: {pref_lang}.
         {task_directive}
 
-        REQUIREMENTS:
-        1. Follow the official curriculum structure of {country} at {edu_level} (including Competencies/Objectives, Learning Resources, Step-by-step Lesson Development: Introduction, Body, Conclusion).
-        2. Include clear, well-structured **Chalkboard / Classroom Teaching Notes**.
-        3. Include a **Student Practice Assessment (5–8 questions)** for students to try in class, followed by the **Teacher's Answer Key**.
+        EXECUTION RULES:
+        1. Follow the official curriculum structure of {country} at {edu_level}.
+        2. {prac_instruction}
+        3. {diag_instruction}
         4. Write fluently in {pref_lang}.
         """
-        with st.spinner("📚 AI inaandaa somo na zoezi la wanafunzi..."):
-            pr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prep_prompt}], temperature=0.2, max_tokens=2800)
+        with st.spinner("📚 AI inaandaa somo, practical setup, na michoro yenye lebo..."):
+            pr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prep_prompt}], temperature=0.2, max_tokens=3000)
             st.session_state.lesson_out = pr.choices[0].message.content
-            tag_lbl = "⏭️ [NEXT LESSON]" if is_next else "📚 [LESSON PREP]"
+            tag_lbl = "⏭️ [NEXT LESSON]" if is_next else ("🔬 [PRACTICAL]" if is_prac else "📚 [LESSON PREP]")
             save_teacher_work(st.session_state.login_id, f"{tag_lbl} {prep_subj} - {current_topic[:35]}", st.session_state.lesson_out)
-            log_record_of_work(st.session_state.login_id, str(pd.Timestamp.now().date()), prep_subj, f"{'(Next) ' if is_next else ''}{current_topic}", "Prepared & Ready")
+            log_record_of_work(st.session_state.login_id, str(pd.Timestamp.now().date()), prep_subj, f"{'(Next) ' if is_next else ''}{current_topic}", "Practical Ready" if is_prac else "Prepared & Ready")
             st.success("✅ Limeandaliwa na kuhifadhiwa kwenye Record of Work!")
 
     if "lesson_out" in st.session_state:
-        st.markdown(st.session_state.lesson_out)
-        st.download_button("🖨️ Pakua Somo & Kazi ya Wanafunzi Tayari Ku-Print (.TXT)", data=st.session_state.lesson_out.encode("utf-8"), file_name=f"Lesson_{prep_subj.replace(' ','_')}.txt", mime="text/plain", use_container_width=True)
+        raw_lesson = st.session_state.lesson_out
+        svg_chunks = re.split(r"(\[\[SVG_START\]\].*?\[\[SVG_END\]\])", raw_lesson, flags=re.DOTALL)
+        printable_html = ""
+        for chunk in svg_chunks:
+            if chunk.startswith("[[SVG_START]]") and chunk.endswith("[[SVG_END]]"):
+                svg_code = chunk.replace("[[SVG_START]]", "").replace("[[SVG_END]]", "").strip()
+                st.markdown(f'<div style="background:#FFFFFF; padding:12px; border-radius:10px; text-align:center; margin:12px 0;">{svg_code}</div>', unsafe_allow_html=True)
+                printable_html += f'<div style="text-align:center; margin:14px 0;">{svg_code}</div>'
+            else:
+                st.markdown(chunk)
+                printable_html += chunk.replace("\n", "<br>")
+
+        full_notes_doc = f"<html><head><meta charset='utf-8'></head><body style='font-family: Times New Roman, serif; padding: 25px; color: #000;'><h2>{st.session_state.school_name.upper()} — {prep_subj.upper()}</h2><p><b>Teacher:</b> {st.session_state.full_name} | <b>Class:</b> {prep_class}</p><hr>{printable_html}</body></html>"
+        st.download_button("🖨️ Pakua Somo / Practical & Michoro Tayari Ku-Print (.HTML)", data=full_notes_doc.encode("utf-8"), file_name=f"Lesson_{prep_subj.replace(' ','_')}.html", mime="text/html", use_container_width=True)
 with tab4:
     st.subheader("🎬 Auto Teaching Videos (Cheza Video Moja Kwa Moja Darasani)")
     st.caption("Andika mada unayofundisha na mfumo utaleta video halisi za elimu zinazocheza moja kwa moja hapa.")
@@ -415,8 +453,7 @@ with tab4:
             with st.spinner("🎬 Inatafuta video halisi za kufundishia..."):
                 import urllib.request, urllib.parse
                 q_str = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson tutorial")
-                yt_base = "https://www." + "youtube.com"
-                yt_search_url = yt_base + "/results?search_query=" + q_str
+                yt_search_url = "https://" + "https://youtube.com" + q_str
                 try:
                     req = urllib.request.Request(yt_search_url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
                     html_yt = urllib.request.urlopen(req, timeout=12).read().decode("utf-8", errors="ignore")
@@ -430,15 +467,10 @@ with tab4:
                 st.session_state.vid_guide_out = vr.choices[0].message.content
 
     if "yt_video_ids" in st.session_state and st.session_state.yt_video_ids:
-        yt_watch = "https://www." + "https://youtube.com"
+        yt_embed = "https://" + "https://youtube.com"
         for idx_v, vid_id in enumerate(st.session_state.yt_video_ids, 1):
             st.markdown(f"**🎥 Video ya {idx_v}:**")
-            st.video(yt_watch + vid_id)
-    elif "yt_video_ids" in st.session_state:
-        import urllib.parse
-        q_fb = urllib.parse.quote_plus(f"{vid_topic} {edu_level} lesson")
-        yt_fb_url = "https://www." + "https://youtube.com" + q_fb
-        st.link_button(f"📺 Fungua Video za '{vid_topic}' Moja Kwa Moja Kwenye YouTube", yt_fb_url, use_container_width=True)
+            st.components.v1.iframe(yt_embed + vid_id, height=240)
 
     if "vid_guide_out" in st.session_state:
         st.markdown("---")
@@ -466,7 +498,7 @@ with tab5:
         st.markdown(st.session_state.skill_out)
 
 with tab6:
-    st.subheader(f"🗂️ Kazi Zangu Zilizohifadhiwa & Record of Work ({st.session_state.school_name})")
+    st.subheader(f"🗂️ Kazi Zangu & Endelea Ulipoachia ({st.session_state.school_name})")
     recs = get_records_of_work(st.session_state.login_id)
     if recs:
         st.markdown("#### 📊 Syllabus & Record of Work Tracker")
@@ -480,8 +512,17 @@ with tab6:
         for wid, wtitle, wbody in saved_items:
             with st.expander(f"📄 {wtitle} (#{wid})"):
                 st.markdown(wbody)
-                if st.button(f"🗑️ Futa '{wtitle}'", key=f"del_w_{wid}"):
-                    delete_teacher_work(wid, st.session_state.login_id)
-                    st.rerun()
+                b_res, b_del = st.columns(2)
+                with b_res:
+                    if st.button("▶️ Endelea Kutoka Ulipoachia (Resume)", key=f"res_w_{wid}", use_container_width=True):
+                        if "LESSON" in wtitle or "NEXT LESSON" in wtitle:
+                            st.session_state.lesson_out = wbody
+                        else:
+                            st.session_state.active_duty_doc = wbody
+                        st.success("✅ Kazi imepakiwa! Fungua Tab 1 au Tab 3 kuendelea pale ulipoachia.")
+                with b_del:
+                    if st.button("🗑️ Futa Kazi Hii", key=f"del_w_{wid}", use_container_width=True):
+                        delete_teacher_work(wid, st.session_state.login_id)
+                        st.rerun()
       
   
