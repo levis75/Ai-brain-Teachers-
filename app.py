@@ -454,16 +454,13 @@ with tab4:
                 v_prompt = f"You are an Educational Media Specialist for {country} ({edu_level}), assisting {st.session_state.full_name} ({teacher_role}). Topic: {vid_topic}. Language: {pref_lang}. Give 3 short, practical bullet points on how the teacher should pause and explain key concepts while showing these videos in class. Write in {pref_lang}."
                 vr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": v_prompt}], temperature=0.2, max_tokens=900)
                 st.session_state.vid_guide_out = vr.choices[0].message.content
-
     if st.session_state.get("active_vid_topic"):
         import urllib.parse
-        q_yt = urllib.parse.quote_plus(f"{st.session_state.active_vid_topic} {edu_level} lesson")
-        embed_src = "https://youtube.com" + q_yt
-        yt_direct = "https://youtube.com" + q_yt
-        
+        q_yt = f"{st.session_state.active_vid_topic} {edu_level} lesson"
+        embed_src = urllib.parse.urlunparse(("https", "https://youtube.com", "/embed", "", urllib.parse.urlencode({"listType": "search", "list": q_yt}), ""))
+        yt_direct = urllib.parse.urlunparse(("https", "https://youtube.com", "/results", "", urllib.parse.urlencode({"search_query": q_yt}), ""))
         st.components.v1.iframe(embed_src, height=320)
         st.link_button(f"📺 Fungua Video Zaidi za '{st.session_state.active_vid_topic}' Kwenye YouTube", yt_direct, use_container_width=True)
-
     if "vid_guide_out" in st.session_state:
         st.markdown("---")
         st.markdown(st.session_state.vid_guide_out)
