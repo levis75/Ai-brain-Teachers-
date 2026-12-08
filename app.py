@@ -265,7 +265,6 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
 ])
 
 with tab1:
-    with tab1:
     st.subheader(f"📋 Kituo cha Kazi: {teacher_role} ({country} — {edu_level})")
     st.caption("AI inajua kazi zote za cheo chako na inahifadhi hatua zako ili uendelee pale ulipoachia.")
 
