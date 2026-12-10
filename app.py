@@ -664,6 +664,37 @@ with tab3:
     st.subheader(f"💵 Muundo wa Karo (Fee Structure), Malipo & Madeni ({st.session_state.s_school_name})")
     st.caption("Weka muundo wa karo wa kila darasa na muhula, kisha ufuatilie nani amelipa yote, nani ana deni, na nani hajalipa kabisa kwa mpangilio wa madarasa.")
 
+    st.markdown("#### ⚡ Ingiza Kwa Haraka Kwa AI (Andika Sentensi Fupi Tu)")
+    quick_fee_txt = st.text_input("✍️ Andika hapa:", key="qf_ai_txt")
+    if st.button("🤖 AI Panga Kwenye Jedwali la School Fees", use_container_width=True):
+        if quick_fee_txt.strip():
+            with st.spinner("🧠 AI inatenganisha Jina, Adm No, Kiasi, na kukokotoa Balance..."):
+                m_fs = [x for x in get_fee_structures(st.session_state.s_school_code) if x[1] == sel_year and x[2] == sel_term and x[3] == sel_class]
+                req_f = float(m_fs[0][7]) if m_fs else 25000.0
+                p_ai = f"""Extract school fee payment details from: '{quick_fee_txt}'.
+                Default total required fee if not mentioned: {req_f}.
+                Return ONLY valid JSON: {{"adm_no": "AUTO", "student_name": "Student Name", "total_fee": {req_f}, "amount_paid": 15000, "payment_mode": "M-Pesa / Bank"}}"""
+                try:
+                    r_ai = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": p_ai}], temperature=0.1, max_tokens=300)
+                    raw_f = r_ai.choices[0].message.content.strip()
+                    if "```json" in raw_f:
+                        raw_f = raw_f.split("```json", 1)[1].split("```", 1)[0].strip()
+                    elif "```" in raw_f:
+                        raw_f = raw_f.split("```", 1)[1].split("```", 1)[0].strip()
+                    fj = json.loads(raw_f)
+                    record_student_fee(
+                        st.session_state.s_school_code, sel_year, sel_term, sel_class,
+                        str(fj.get("adm_no", "AUTO")), str(fj.get("student_name", "Student")),
+                        float(fj.get("total_fee", req_f)), float(fj.get("amount_paid", 0)),
+                        str(fj.get("payment_mode", "M-Pesa / Bank"))
+                    )
+                    add_teacher_work_log(st.session_state.s_school_code, st.session_state.s_full_name, st.session_state.s_role, sel_class, "AI Fee Entry", f"Malipo ya karo: {fj.get('student_name')} (+{float(fj.get('amount_paid', 0)):,.2f})")
+                    st.success(f"✅ Imepangwa Kwenye School Fees: **{fj.get('student_name')}** (Adm: `{fj.get('adm_no')}`) — Ameongeza: **{float(fj.get('amount_paid', 0)):,.2f}**")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"⚠️ Imeshindwa kusoma sentensi: {e}")
+    st.markdown("---")
+
     if st.session_state.get("s_is_principal") or "Bursar" in st.session_state.s_role or "Deputy" in st.session_state.s_role:
         with st.expander("⚙️ Weka / Sasisha Muundo wa Karo (Set Fee Structure)", expanded=False):
             fc1, fc2, fc3 = st.columns(3)
@@ -712,7 +743,7 @@ with tab3:
     all_fees = get_student_fees(st.session_state.s_school_code)
     if all_fees:
         st.markdown("---")
-        st.markdown("#### 📊 Ripoti ya Karo & Madeni (Imepangwa Kuanzia Darasa la Kwanza Hadi la Mwisho)")
+        st.markdown("#### 📊 Ripoti ya Karo & Madeni (Chuja Kwa Darasa au Hali ya Malipo)")
         fee_rows = []
         for idx_f, r in enumerate(all_fees, 1):
             tot_f, paid_f, bal_f = float(r[6]), float(r[7]), float(r[8])
@@ -733,6 +764,27 @@ with tab3:
             })
         fdf = pd.DataFrame(fee_rows)
 
+        flt1, flt2 = st.columns(2)
+        with flt1:
+            class_opts = ["Madarasa Yote (All Classes)"] + sorted(list(fdf["Darasa"].unique()))
+            sel_fee_cls = st.selectbox("🎓 Chuja Kwa Darasa:", class_opts, key="flt_fee_cls")
+        with flt2:
+            sel_fee_stat = st.selectbox("🔍 Chuja Kwa Hali ya Malipo:", [
+                "Wote (All Students)",
+                "⚠️ Wenye Madeni Pekee (Balance > 0)",
+                "✅ Waliomaliza Karo Pekee (Cleared)",
+                "❌ Hajalipa Kabisa (Unpaid)"
+            ], key="flt_fee_stat")
+
+        if sel_fee_cls != "Madarasa Yote (All Classes)":
+            fdf = fdf[fdf["Darasa"] == sel_fee_cls]
+        if sel_fee_stat == "⚠️ Wenye Madeni Pekee (Balance > 0)":
+            fdf = fdf[fdf["Deni Lililobaki"] > 0]
+        elif sel_fee_stat == "✅ Waliomaliza Karo Pekee (Cleared)":
+            fdf = fdf[fdf["Deni Lililobaki"] <= 0]
+        elif sel_fee_stat == "❌ Hajalipa Kabisa (Unpaid)":
+            fdf = fdf[fdf["Amelipa"] <= 0]
+
         fm1, fm2, fm3, fm4 = st.columns(4)
         fm1.metric("💵 Jumla ya Karo Zote", f"{fdf['Karo Inayotakiwa'].sum():,.2f}")
         fm2.metric("✅ Karo Iliyolipwa", f"{fdf['Amelipa'].sum():,.2f}")
@@ -740,7 +792,7 @@ with tab3:
         fm4.metric("✅ Waliomaliza Karo", f"{len(fdf[fdf['Deni Lililobaki'] <= 0])} / {len(fdf)}")
 
         st.dataframe(fdf, use_container_width=True)
-        st.download_button("📥 Pakua Ripoti Yote ya Karo Kama Excel (.CSV)", data=fdf.to_csv(index=False).encode("utf-8"), file_name=f"{st.session_state.s_school_name.replace(' ','_')}_Fees_Report.csv", mime="text/csv", use_container_width=True)
+        st.download_button("📥 Pakua Ripoti ya Karo Kama Excel (.CSV)", data=fdf.to_csv(index=False).encode("utf-8"), file_name=f"{st.session_state.s_school_name.replace(' ','_')}_Fees_Report.csv", mime="text/csv", use_container_width=True)
 with tab4:
     st.subheader(f"👩‍🏫 Kumbukumbu za Kazi za Kila Mwalimu & Class Teacher ({st.session_state.s_school_name})")
     st.caption("Kazi ya Mwalimu wa Somo, Mwalimu wa Darasa (Class Teacher), HOD, na Principal zinarekodiwa kiotomatiki ili Principal aone maendeleo ya kila darasa.")
@@ -800,7 +852,41 @@ with tab5:
 with tab6:
     st.subheader(f"🏛️ Kituo Kikuu cha Rekodi Zote za Shule ({st.session_state.s_school_name})")
     st.caption("Hifadhi kitu chochote kinachohusu shule (Vitabu, Maabara, Basi la Shule, Chakula/Bohari, Mali za Shule, Matukio) na utafute kwa AI wakati wowote.")
-
+    st.markdown("#### ⚡ AI Smart Sorting (Andika Chochote — AI Itakipanga Kwenye Jedwali Lake Sahihi)")
+    uni_txt = st.text_input("✍️ Andika taarifa (iwe ni School Fees, Results, Bohari, au Mali za Shule):", key="uni_ai_sort")
+    if st.button("🤖 AI Tambua & Panga Mahali Pake", use_container_width=True):
+        if uni_txt.strip():
+            with st.spinner("🧠 AI inachambua aina ya taarifa na kuiweka kwenye jedwali lake..."):
+                m_fs = [x for x in get_fee_structures(st.session_state.s_school_code) if x[1] == sel_year and x[2] == sel_term and x[3] == sel_class]
+                req_f = float(m_fs[0][7]) if m_fs else 25000.0
+                u_prompt = f"""Classify and extract this school record: '{uni_txt}'.
+                Categories: 'FEES', 'RESULTS', or 'ARCHIVE'.
+                If FEES: return {{"type":"FEES","adm_no":"AUTO","student_name":"Name","total_fee":{req_f},"amount_paid":5000,"payment_mode":"M-Pesa/Bank"}}
+                If RESULTS: return {{"type":"RESULTS","adm_no":"AUTO","student_name":"Name","subject":"Math","score":80}}
+                If ARCHIVE: return {{"type":"ARCHIVE","category":"Vitabu & Maabara / Bohari / Mali","item":"Item Name","qty":"10","details":"Full details"}}
+                Return ONLY valid JSON."""
+                try:
+                    ur = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": u_prompt}], temperature=0.1, max_tokens=350)
+                    raw_u = ur.choices[0].message.content.strip()
+                    if "```json" in raw_u:
+                        raw_u = raw_u.split("```json", 1)[1].split("```", 1).strip()
+                    elif "```" in raw_u:
+                        raw_u = raw_u.split("```", 1).split("```", 1)[0].strip()
+                    uj = json.loads(raw_u)
+                    rtype = uj.get("type", "ARCHIVE").upper()
+                    if rtype == "FEES":
+                        record_student_fee(st.session_state.s_school_code, sel_year, sel_term, sel_class, str(uj.get("adm_no", "AUTO")), str(uj.get("student_name", "Student")), float(uj.get("total_fee", req_f)), float(uj.get("amount_paid", 0)), str(uj.get("payment_mode", "M-Pesa/Bank")))
+                        st.success(f"✅ Imepelekwa **Tab 3 (School Fees)** na kujumlishwa kwa **{uj.get('student_name')}** (+{float(uj.get('amount_paid', 0)):,.2f})!")
+                    elif rtype == "RESULTS":
+                        upsert_exam_mark(st.session_state.s_school_code, sel_year, sel_term, sel_class, str(uj.get("adm_no", "AUTO")), str(uj.get("student_name", "Student")), str(uj.get("subject", "General")), float(uj.get("score", 0)), 100.0, "AI Smart Entry", st.session_state.s_full_name)
+                        st.success(f"✅ Imepelekwa **Tab 2 (Broadsheet Results)** kwa **{uj.get('student_name')}** ({uj.get('subject')}: {uj.get('score')}%)!")
+                    else:
+                        add_school_archive(st.session_state.s_school_code, st.session_state.s_school_name, str(uj.get("category", "Rekodi ya Shule")), str(uj.get("item", "Rekodi")), str(uj.get("details", uni_txt)), str(uj.get("qty", "-")), st.session_state.s_full_name)
+                        st.success(f"✅ Imehifadhiwa kwenye **Kumbukumbu Kuu ya Shule**: **{uj.get('item')}**!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"⚠️ Hitilafu: {e}")
+    st.markdown("---")
     ac1, ac2, ac3 = st.columns(3)
     with ac1:
         a_cat = st.selectbox("📂 Kitengo cha Rekodi:", [
