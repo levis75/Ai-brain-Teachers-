@@ -677,17 +677,21 @@ with tab3:
                 Default total required fee if not mentioned: {req_f}.
                 Return ONLY valid JSON: {{"class_level": "{sel_class}", "adm_no": "AUTO", "student_name": "", "total_fee": {req_f}, "amount_paid": 0, "payment_mode": "M-Pesa / Bank"}}"""
                 try:
+                    avail_models = [m.id for m in client.models.list().data if "whisper" not in m.id.lower() and "guard" not in m.id.lower()]
+                    chosen_model = next((m for m in avail_models if "llama" in m.lower() or "gpt" in m.lower() or "qwen" in m.lower() or "gemma" in m.lower()), avail_models[0])
                     r_ai = client.chat.completions.create(
-                        model="meta-llama/llama-4-scout-17b-16e-instruct",
+                        model=chosen_model,
                         messages=[{"role": "user", "content": p_ai}],
                         temperature=0.1,
-                        max_tokens=400
+                        max_tokens=500
                     )
                     raw_f = r_ai.choices[0].message.content.strip()
                     if "```json" in raw_f:
                         raw_f = raw_f.split("```json", 1)[1].split("```", 1).strip()
                     elif "```" in raw_f:
                         raw_f = raw_f.split("```", 1).split("```", 1)[0].strip()
+                    elif "{" in raw_f and "}" in raw_f:
+                        raw_f = raw_f[raw_f.find("{"):raw_f.rfind("}")+1]
                     fj = json.loads(raw_f)
                     target_cls = str(fj.get("class_level") or sel_class).strip()
                     paid_amt = float(fj.get("amount_paid", 0))
