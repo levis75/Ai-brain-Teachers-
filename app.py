@@ -135,7 +135,7 @@ def init_db():
     c.execute("CREATE TABLE IF NOT EXISTS school_master_archive (id SERIAL PRIMARY KEY, school_code TEXT, school_name TEXT, rec_date TEXT, rec_time TEXT, category TEXT, subject_name TEXT, details TEXT, amount_or_qty TEXT, recorded_by TEXT)")
     conn.commit()
     conn.close()
-    def register_school_principal(s_code, s_name, p_name, lid, pw, pin, secret_key, av):
+def register_school_principal(s_code, s_name, p_name, lid, pw, pin, secret_key, av):
     conn = get_db()
     c = conn.cursor()
     sc = s_code.upper().strip()
