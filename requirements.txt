@@ -2,5 +2,6 @@ streamlit
 groq
 pandas
 pillow
-yt-dlp
+psycopg2-binary
+
 
