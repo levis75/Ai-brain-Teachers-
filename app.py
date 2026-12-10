@@ -663,38 +663,47 @@ with tab2:
 with tab3:
     st.subheader(f"💵 Muundo wa Karo (Fee Structure), Malipo & Madeni ({st.session_state.s_school_name})")
     st.caption("Weka muundo wa karo wa kila darasa na muhula, kisha ufuatilie nani amelipa yote, nani ana deni, na nani hajalipa kabisa kwa mpangilio wa madarasa.")
-
-    st.markdown("#### ⚡ Ingiza Kwa Haraka Kwa AI (Andika Sentensi Fupi Tu)")
+    st.markdown("#### ⚡ Ingiza Kwa Haraka Kwa AI (Andika Jina, Adm No, Darasa & Kiasi)")
     quick_fee_txt = st.text_input("✍️ Andika hapa:", key="qf_ai_txt")
     if st.button("🤖 AI Panga Kwenye Jedwali la School Fees", use_container_width=True):
-        if quick_fee_txt.strip():
-            with st.spinner("🧠 AI inatenganisha Jina, Adm No, Kiasi, na kukokotoa Balance..."):
+        if len(quick_fee_txt.strip()) < 4:
+            st.warning("⚠️ Tafadhali andika jina la mwanafunzi na kiasi alicholipa (Mfano: James Roy 1615 amelipa 15000).")
+        else:
+            with st.spinner("🧠 AI inatenganisha Jina, Adm No, Darasa, Kiasi, na kukokotoa Balance..."):
                 m_fs = [x for x in get_fee_structures(st.session_state.s_school_code) if x[1] == sel_year and x[2] == sel_term and x[3] == sel_class]
                 req_f = float(m_fs[0][7]) if m_fs else 25000.0
                 p_ai = f"""Extract school fee payment details from: '{quick_fee_txt}'.
+                Default class if not mentioned: '{sel_class}'.
                 Default total required fee if not mentioned: {req_f}.
-                Return ONLY valid JSON: {{"adm_no": "AUTO", "student_name": "Student Name", "total_fee": {req_f}, "amount_paid": 15000, "payment_mode": "M-Pesa / Bank"}}"""
+                Return ONLY valid JSON with keys: "class_level", "adm_no", "student_name", "total_fee", "amount_paid", "payment_mode"."""
                 try:
-                    r_ai = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": p_ai}], temperature=0.1, max_tokens=300)
-                    raw_f = r_ai.choices[0].message.content.strip()
-                    if "```json" in raw_f:
-                        raw_f = raw_f.split("```json", 1)[1].split("```", 1)[0].strip()
-                    elif "```" in raw_f:
-                        raw_f = raw_f.split("```", 1)[1].split("```", 1)[0].strip()
-                    fj = json.loads(raw_f)
-                    record_student_fee(
-                        st.session_state.s_school_code, sel_year, sel_term, sel_class,
-                        str(fj.get("adm_no", "AUTO")), str(fj.get("student_name", "Student")),
-                        float(fj.get("total_fee", req_f)), float(fj.get("amount_paid", 0)),
-                        str(fj.get("payment_mode", "M-Pesa / Bank"))
+                    r_ai = client.chat.completions.create(
+                        model="llama-3.3-70b-versatile",
+                        messages=[{"role": "system", "content": "You extract school fee JSON accurately."}, {"role": "user", "content": p_ai}],
+                        response_format={"type": "json_object"},
+                        temperature=0.1,
+                        max_tokens=400
                     )
-                    add_teacher_work_log(st.session_state.s_school_code, st.session_state.s_full_name, st.session_state.s_role, sel_class, "AI Fee Entry", f"Malipo ya karo: {fj.get('student_name')} (+{float(fj.get('amount_paid', 0)):,.2f})")
-                    st.success(f"✅ Imepangwa Kwenye School Fees: **{fj.get('student_name')}** (Adm: `{fj.get('adm_no')}`) — Ameongeza: **{float(fj.get('amount_paid', 0)):,.2f}**")
-                    st.rerun()
+                    raw_f = r_ai.choices[0].message.content.strip()
+                    fj = json.loads(raw_f)
+                    target_cls = str(fj.get("class_level") or sel_class).strip()
+                    paid_amt = float(fj.get("amount_paid", 0))
+                    s_nam_ai = str(fj.get("student_name", "")).strip()
+                    if not s_nam_ai or s_nam_ai.lower() in ["student", "student name", "unknown", "none"]:
+                        st.warning("⚠️ Tafadhali taja jina la mwanafunzi kwenye sentensi yako (Mfano: Form 4 James Roy 1615 amelipa 15000).")
+                    else:
+                        record_student_fee(
+                            st.session_state.s_school_code, sel_year, sel_term, target_cls,
+                            str(fj.get("adm_no", "AUTO")), s_nam_ai,
+                            float(fj.get("total_fee", req_f)), paid_amt,
+                            str(fj.get("payment_mode", "M-Pesa / Bank"))
+                        )
+                        add_teacher_work_log(st.session_state.s_school_code, st.session_state.s_full_name, st.session_state.s_role, target_cls, "AI Fee Entry", f"Malipo ya karo: {s_nam_ai} (+{paid_amt:,.2f})")
+                        st.success(f"✅ Imepangwa Kwenye School Fees ({target_cls}): **{s_nam_ai}** (Adm: `{fj.get('adm_no')}`) — Ameongeza: **{paid_amt:,.2f}**")
+                        st.rerun()
                 except Exception as e:
                     st.error(f"⚠️ Imeshindwa kusoma sentensi: {e}")
     st.markdown("---")
-
     if st.session_state.get("s_is_principal") or "Bursar" in st.session_state.s_role or "Deputy" in st.session_state.s_role:
         with st.expander("⚙️ Weka / Sasisha Muundo wa Karo (Set Fee Structure)", expanded=False):
             fc1, fc2, fc3 = st.columns(3)
