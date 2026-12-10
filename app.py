@@ -666,8 +666,8 @@ with tab3:
     st.markdown("#### ⚡ Ingiza Kwa Haraka Kwa AI (Andika Jina, Adm No, Darasa & Kiasi)")
     quick_fee_txt = st.text_input("✍️ Andika hapa:", key="qf_ai_txt")
     if st.button("🤖 AI Panga Kwenye Jedwali la School Fees", use_container_width=True):
-        if len(quick_fee_txt.strip()) < 4:
-            st.warning("⚠️ Tafadhali andika jina la mwanafunzi na kiasi alicholipa (Mfano: James Roy 1615 amelipa 15000).")
+        if len(quick_fee_txt.strip()) < 5:
+            st.warning("⚠️ Tafadhali andika jina la mwanafunzi, darasa, na kiasi alicholipa.")
         else:
             with st.spinner("🧠 AI inatenganisha Jina, Adm No, Darasa, Kiasi, na kukokotoa Balance..."):
                 m_fs = [x for x in get_fee_structures(st.session_state.s_school_code) if x[1] == sel_year and x[2] == sel_term and x[3] == sel_class]
@@ -675,22 +675,25 @@ with tab3:
                 p_ai = f"""Extract school fee payment details from: '{quick_fee_txt}'.
                 Default class if not mentioned: '{sel_class}'.
                 Default total required fee if not mentioned: {req_f}.
-                Return ONLY valid JSON with keys: "class_level", "adm_no", "student_name", "total_fee", "amount_paid", "payment_mode"."""
+                Return ONLY valid JSON: {{"class_level": "{sel_class}", "adm_no": "AUTO", "student_name": "", "total_fee": {req_f}, "amount_paid": 0, "payment_mode": "M-Pesa / Bank"}}"""
                 try:
                     r_ai = client.chat.completions.create(
-                        model="llama-3.3-70b-versatile",
-                        messages=[{"role": "system", "content": "You extract school fee JSON accurately."}, {"role": "user", "content": p_ai}],
-                        response_format={"type": "json_object"},
+                        model="meta-llama/llama-4-scout-17b-16e-instruct",
+                        messages=[{"role": "user", "content": p_ai}],
                         temperature=0.1,
                         max_tokens=400
                     )
                     raw_f = r_ai.choices[0].message.content.strip()
+                    if "```json" in raw_f:
+                        raw_f = raw_f.split("```json", 1)[1].split("```", 1).strip()
+                    elif "```" in raw_f:
+                        raw_f = raw_f.split("```", 1).split("```", 1)[0].strip()
                     fj = json.loads(raw_f)
                     target_cls = str(fj.get("class_level") or sel_class).strip()
                     paid_amt = float(fj.get("amount_paid", 0))
                     s_nam_ai = str(fj.get("student_name", "")).strip()
                     if not s_nam_ai or s_nam_ai.lower() in ["student", "student name", "unknown", "none"]:
-                        st.warning("⚠️ Tafadhali taja jina la mwanafunzi kwenye sentensi yako (Mfano: Form 4 James Roy 1615 amelipa 15000).")
+                        st.warning("⚠️ Tafadhali taja jina la mwanafunzi na kiasi alicholipa kwenye sentensi yako.")
                     else:
                         record_student_fee(
                             st.session_state.s_school_code, sel_year, sel_term, target_cls,
