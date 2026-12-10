@@ -2,551 +2,853 @@ import streamlit as st
 from groq import Groq
 import pandas as pd
 from PIL import Image
-import io, base64, json, sqlite3, hashlib, os, re
+import io, base64, json, psycopg2, hashlib, os, re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-st.set_page_config(page_title="AI Brain Teachers — Global Role-Aware Educator Co-Pilot", page_icon="👩‍🏫", layout="wide")
-def get_teacher_bg():
-    if os.path.exists("file_000000004bf48210942a39d7a4863892.png"):
-        with open("file_000000004bf48210942a39d7a4863892.png", "rb") as f:
-            b64_img = base64.b64encode(f.read()).decode("utf-8")
-        return f"""
-        [data-testid="stAppViewContainer"], .stApp {{
-            background-image: linear-gradient(rgba(7, 11, 20, 0.30), rgba(15, 23, 42, 0.38)),
-                              url("data:image/png;base64,{b64_img}") !important;
-            background-size: cover !important;
-            background-position: center !important;
-            background-attachment: fixed !important;
-        }}
-        """
-    return """
-    [data-testid="stAppViewContainer"], .stApp {
-        background: radial-gradient(circle at top right, #1E1B4B 0%, #0F172A 45%, #050811 100%) !important;
-    }
-    """
+st.set_page_config(page_title="AI Brain Teachers — CBC/CBE, Broadsheet & School ERP", page_icon="🏫", layout="wide")
 
-st.markdown(f"""
+st.markdown("""
 <style>
-{get_teacher_bg()}
-[data-testid="stHeader"] {{ background: rgba(0,0,0,0) !important; }}
-[data-testid="stMainBlockContainer"] {{
-    background: rgba(15, 23, 42, 0.84);
-    backdrop-filter: blur(6px);
+[data-testid="stAppViewContainer"], .stApp {
+    background: radial-gradient(circle at top right, #1E3A8A 0%, #0F172A 48%, #050811 100%) !important;
+}
+[data-testid="stHeader"] { background: rgba(0,0,0,0) !important; }
+[data-testid="stMainBlockContainer"] {
+    background: rgba(15, 23, 42, 0.92);
     border-radius: 20px;
     padding: 1.8rem;
     margin-top: 1rem;
     border: 1px solid rgba(56, 189, 248, 0.55);
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
-}}
-h1, h2, h3, label, p, li, td, th {{ color: #F8FAFC !important; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }}
-h1, h2 {{
+}
+h1, h2, h3, label, p, li, td, th { color: #F8FAFC !important; }
+h1, h2 {
     background: linear-gradient(90deg, #38BDF8, #34D399, #FBBF24);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
-    text-shadow: none !important;
     font-weight: 800 !important;
-}}
-div.stButton > button {{
-    background: linear-gradient(135deg, #0284C7 0%, #059669 50%, #4F46E5 100%);
+}
+[data-testid="stAlert"] p, [data-testid="stAlert"] span, [data-testid="stAlert"] div { color: #0F172A !important; font-weight: 600 !important; }
+input, textarea, select { background-color: #FFFFFF !important; color: #000000 !important; -webkit-text-fill-color: #000000 !important; font-weight: 600 !important; }
+div.stButton > button {
+    background: linear-gradient(135deg, #2563EB 0%, #059669 55%, #0284C7 100%);
     color: #FFFFFF !important;
-    border: 1px solid rgba(255, 255, 255, 0.25);
+    border: 1px solid rgba(255, 255, 255, 0.35);
     border-radius: 14px;
     font-weight: 700;
-}}
-.role-card {{
-    background: rgba(15, 23, 42, 0.90);
-    border: 1px solid rgba(52, 211, 153, 0.5);
-    border-left: 5px solid #34D399;
-    border-radius: 16px;
-    padding: 16px 20px;
+}
+.school-banner {
+    background: rgba(30, 58, 138, 0.85);
+    border: 1px solid #38BDF8;
+    border-radius: 14px;
+    padding: 16px;
     margin-bottom: 14px;
-}}
+}
 </style>
 """, unsafe_allow_html=True)
+
 client = Groq(api_key=st.secrets["GROQ_API_KEY"])
 
-def process_avatar(uploaded_file):
+COUNTRY_TZ = {
+    "🇰🇪 Kenya — CBC / CBE (Grade 1–12) & 8-4-4 (Form 3–4 hadi 2027)": "Africa/Nairobi",
+    "🇺🇬 Uganda — NCDC Lower & Upper Secondary": "Africa/Kampala",
+    "🇹🇿 Tanzania — NECTA (Standard 1–7, Form 1–6)": "Africa/Dar_es_Salaam",
+    "🇳🇬 Nigeria — NERDC / WAEC / NECO": "Africa/Lagos",
+    "🇿🇦 South Africa — CAPS / NSC Matric": "Africa/Johannesburg",
+    "🇬🇧 UK — National Curriculum / GCSE / A-Level": "Europe/London",
+    "🇺🇸 USA — K-12 / Common Core / GPA": "America/New_York",
+    "🇮🇳 India — CBSE / ICSE": "Asia/Kolkata",
+    "🇨🇳 China — Gaokao / K-12": "Asia/Shanghai",
+    "🇨🇦 Canada — Provincial K-12 / Post-Secondary": "America/Toronto",
+    "🎓 TVET / Technical College & University (Global)": "Africa/Nairobi"
+}
+
+def local_now():
+    return datetime.now(ZoneInfo(st.session_state.get("active_tz", "Africa/Nairobi")))
+
+def process_img(uploaded_file, size=(650, 650)):
     if uploaded_file is None:
         return ""
     uploaded_file.seek(0)
     img = Image.open(uploaded_file).convert("RGB")
-    img.thumbnail((220, 220))
+    img.thumbnail(size)
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=85)
+    img.save(buf, format="JPEG", quality=75)
     return base64.b64encode(buf.getvalue()).decode("utf-8")
-
-def img_to_b64(uploaded_file):
-    uploaded_file.seek(0)
-    img = Image.open(uploaded_file).convert("RGB")
-    img.thumbnail((1100, 1100))
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=82)
-    return base64.b64encode(buf.getvalue()).decode("utf-8")
-
-def init_db():
-    conn = sqlite3.connect("ai_brain_teachers.db")
-    c = conn.cursor()
-    c.execute("CREATE TABLE IF NOT EXISTS educators (login_id TEXT PRIMARY KEY, full_name TEXT, school_name TEXT, subject_area TEXT, password_hash TEXT, pin_hash TEXT, avatar_b64 TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS saved_work (id INTEGER PRIMARY KEY AUTOINCREMENT, login_id TEXT, work_title TEXT, content_text TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS record_of_work (id INTEGER PRIMARY KEY AUTOINCREMENT, login_id TEXT, lesson_date TEXT, subject TEXT, topic_taught TEXT, remarks TEXT)")
-    conn.commit()
-    conn.close()
 
 def hash_val(val):
     return hashlib.sha256(val.strip().encode("utf-8")).hexdigest()
 
-def register_educator(lid, fname, sname, subj, pw, pin, av_b64):
-    conn = sqlite3.connect("ai_brain_teachers.db")
+def calc_grade_rubric(mean_score, curriculum_str):
+    if mean_score is None:
+        return "-"
+    s = float(mean_score)
+    if "CBC" in curriculum_str or "Kenya" in curriculum_str:
+        if "Form 3" in curriculum_str or "Form 4" in curriculum_str:
+            if s >= 80: return "A (12 pts)"
+            elif s >= 75: return "A- (11 pts)"
+            elif s >= 70: return "B+ (10 pts)"
+            elif s >= 65: return "B (9 pts)"
+            elif s >= 60: return "B- (8 pts)"
+            elif s >= 55: return "C+ (7 pts)"
+            elif s >= 50: return "C (6 pts)"
+            elif s >= 45: return "C- (5 pts)"
+            elif s >= 40: return "D+ (4 pts)"
+            elif s >= 35: return "D (3 pts)"
+            elif s >= 30: return "D- (2 pts)"
+            else: return "E (1 pt)"
+        else:
+            if s >= 90: return "EE1 (Exceeding Exp - 8 pts)"
+            elif s >= 75: return "EE2 (Exceeding Exp - 7 pts)"
+            elif s >= 58: return "ME1 (Meeting Exp - 6 pts)"
+            elif s >= 41: return "ME2 (Meeting Exp - 5 pts)"
+            elif s >= 31: return "AE1 (Approaching Exp - 4 pts)"
+            elif s >= 21: return "AE2 (Approaching Exp - 3 pts)"
+            elif s >= 11: return "BE1 (Below Exp - 2 pts)"
+            else: return "BE2 (Below Exp - 1 pt)"
+    elif "TVET" in curriculum_str or "University" in curriculum_str:
+        if s >= 70: return "A — First Class / Distinction"
+        elif s >= 60: return "B — Second Upper / Credit"
+        elif s >= 50: return "C — Second Lower / Pass"
+        elif s >= 40: return "D — Pass"
+        else: return "E — Fail / Supplementary"
+    else:
+        if s >= 80: return "A / Distinction"
+        elif s >= 70: return "B / Merit"
+        elif s >= 60: return "C / Credit"
+        elif s >= 50: return "D / Pass"
+        else: return "F / Below Pass"
+
+def get_db():
+    return psycopg2.connect(st.secrets["DATABASE_URL"])
+
+def init_db():
+    conn = get_db()
     c = conn.cursor()
+    c.execute("CREATE TABLE IF NOT EXISTS schools_registry (school_code TEXT PRIMARY KEY, school_name TEXT, principal_name TEXT, principal_login_id TEXT, secret_key_hash TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS school_staff (login_id TEXT PRIMARY KEY, full_name TEXT, school_code TEXT, school_name TEXT, role_title TEXT, assigned_class TEXT, assigned_subject TEXT, password_hash TEXT, pin_hash TEXT, avatar_b64 TEXT, is_principal INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1)")
+    c.execute("CREATE TABLE IF NOT EXISTS exam_marks (id SERIAL PRIMARY KEY, school_code TEXT, exam_year TEXT, term_name TEXT, class_level TEXT, adm_no TEXT, student_name TEXT, subject_name TEXT, score DOUBLE PRECISION, max_score DOUBLE PRECISION DEFAULT 100, teacher_feedback TEXT, marked_by TEXT, marked_at TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS fee_structures (id SERIAL PRIMARY KEY, school_code TEXT, exam_year TEXT, term_name TEXT, class_level TEXT, tuition_fee DOUBLE PRECISION DEFAULT 0, boarding_or_lunch DOUBLE PRECISION DEFAULT 0, activity_and_exam DOUBLE PRECISION DEFAULT 0, total_required DOUBLE PRECISION DEFAULT 0)")
+    c.execute("CREATE TABLE IF NOT EXISTS student_fees (id SERIAL PRIMARY KEY, school_code TEXT, exam_year TEXT, term_name TEXT, class_level TEXT, adm_no TEXT, student_name TEXT, total_fee DOUBLE PRECISION DEFAULT 0, amount_paid DOUBLE PRECISION DEFAULT 0, balance_due DOUBLE PRECISION DEFAULT 0, payment_mode TEXT, last_updated TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS teacher_work_logs (id SERIAL PRIMARY KEY, school_code TEXT, log_date TEXT, log_time TEXT, teacher_name TEXT, role_title TEXT, class_level TEXT, activity_type TEXT, details TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS school_visitors (id SERIAL PRIMARY KEY, school_code TEXT, visit_date TEXT, time_in TEXT, time_out TEXT, visitor_name TEXT, id_or_phone TEXT, purpose TEXT, person_visited TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS school_master_archive (id SERIAL PRIMARY KEY, school_code TEXT, school_name TEXT, rec_date TEXT, rec_time TEXT, category TEXT, subject_name TEXT, details TEXT, amount_or_qty TEXT, recorded_by TEXT)")
+    conn.commit()
+    conn.close()
+    def register_school_principal(s_code, s_name, p_name, lid, pw, pin, secret_key, av):
+    conn = get_db()
+    c = conn.cursor()
+    sc = s_code.upper().strip()
     try:
-        c.execute("INSERT INTO educators VALUES (?, ?, ?, ?, ?, ?, ?)", (lid.lower().strip(), fname.strip(), sname.strip(), subj.strip(), hash_val(pw), hash_val(pin), av_b64))
+        c.execute("INSERT INTO schools_registry VALUES (%s, %s, %s, %s, %s)", (sc, s_name.strip(), p_name.strip(), lid.lower().strip(), hash_val(secret_key)))
+        c.execute("INSERT INTO school_staff VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, 1)", (lid.lower().strip(), p_name.strip(), sc, s_name.strip(), "Principal / Head of Institution", "All Classes", "All Subjects", hash_val(pw), hash_val(pin), av))
         conn.commit()
         conn.close()
-        return True
-    except sqlite3.IntegrityError:
+        return True, "Shule imesajiliwa na kufungwa kwa siri ya Mkuu wa Shule!"
+    except psycopg2.IntegrityError:
+        conn.rollback()
         conn.close()
-        return False
+        return False, "School Code au Email/Simu tayari imesajiliwa."
 
-def login_educator(lid, pw):
-    conn = sqlite3.connect("ai_brain_teachers.db")
+def register_school_teacher(s_code, secret_key, fname, role, a_class, a_subj, lid, pw, pin, av):
+    conn = get_db()
     c = conn.cursor()
-    c.execute("SELECT full_name, school_name, subject_area, avatar_b64 FROM educators WHERE login_id=? AND password_hash=?", (lid.lower().strip(), hash_val(pw)))
+    sc = s_code.upper().strip()
+    c.execute("SELECT school_name FROM schools_registry WHERE school_code=%s AND secret_key_hash=%s", (sc, hash_val(secret_key)))
+    sch = c.fetchone()
+    if not sch:
+        conn.close()
+        return False, "School Code au Neno la Siri la Mkuu wa Shule si sahihi. Ruhusa imekataliwa!"
+    try:
+        c.execute("INSERT INTO school_staff VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 1)", (lid.lower().strip(), fname.strip(), sc, sch[0], role.strip(), a_class.strip(), a_subj.strip(), hash_val(pw), hash_val(pin), av))
+        conn.commit()
+        conn.close()
+        return True, f"Umeunganishwa na {sch[0]}!"
+    except psycopg2.IntegrityError:
+        conn.rollback()
+        conn.close()
+        return False, "Email au Simu tayari imesajiliwa."
+
+def login_school_user(lid, s_code, pw):
+    conn = get_db()
+    c = conn.cursor()
+    sc = s_code.upper().strip()
+    c.execute("SELECT st.full_name, sr.school_name, st.role_title, st.assigned_class, st.assigned_subject, st.avatar_b64, st.is_principal, st.is_active, st.school_code FROM school_staff st JOIN schools_registry sr ON st.school_code = sr.school_code WHERE st.login_id=%s AND st.school_code=%s AND st.password_hash=%s", (lid.lower().strip(), sc, hash_val(pw)))
     row = c.fetchone()
     conn.close()
     return row
 
-def reset_educator_pw(lid, pin, new_pw):
-    conn = sqlite3.connect("ai_brain_teachers.db")
+def reset_school_pw(lid, s_code, pin, new_pw):
+    conn = get_db()
     c = conn.cursor()
-    c.execute("SELECT login_id FROM educators WHERE login_id=? AND pin_hash=?", (lid.lower().strip(), hash_val(pin)))
+    c.execute("SELECT login_id FROM school_staff WHERE login_id=%s AND school_code=%s AND pin_hash=%s", (lid.lower().strip(), s_code.upper().strip(), hash_val(pin)))
     if c.fetchone():
-        c.execute("UPDATE educators SET password_hash=? WHERE login_id=?", (hash_val(new_pw), lid.lower().strip()))
+        c.execute("UPDATE school_staff SET password_hash=%s WHERE login_id=%s", (hash_val(new_pw), lid.lower().strip()))
         conn.commit()
         conn.close()
         return True
     conn.close()
     return False
 
-def save_teacher_work(lid, title, text_body):
-    conn = sqlite3.connect("ai_brain_teachers.db")
+def get_school_teachers(sc):
+    conn = get_db()
     c = conn.cursor()
-    c.execute("INSERT INTO saved_work (login_id, work_title, content_text) VALUES (?, ?, ?)", (lid, title, text_body))
-    conn.commit()
-    conn.close()
-
-def get_teacher_work(lid):
-    conn = sqlite3.connect("ai_brain_teachers.db")
-    c = conn.cursor()
-    c.execute("SELECT id, work_title, content_text FROM saved_work WHERE login_id=? ORDER BY id DESC", (lid,))
+    c.execute("SELECT login_id, full_name, role_title, assigned_class, assigned_subject, is_principal, is_active FROM school_staff WHERE school_code=%s", (sc,))
     rows = c.fetchall()
     conn.close()
     return rows
 
-def delete_teacher_work(wid, lid):
-    conn = sqlite3.connect("ai_brain_teachers.db")
+def toggle_teacher_access(target_lid, sc, active_flag):
+    conn = get_db()
     c = conn.cursor()
-    c.execute("DELETE FROM saved_work WHERE id=? AND login_id=?", (wid, lid))
+    c.execute("UPDATE school_staff SET is_active=%s WHERE login_id=%s AND school_code=%s AND is_principal=0", (active_flag, target_lid, sc))
     conn.commit()
     conn.close()
 
-def log_record_of_work(lid, ldate, subj, topic, rem):
-    conn = sqlite3.connect("ai_brain_teachers.db")
+def upsert_exam_mark(sc, yr, trm, cls, adm, sname, subj, score, max_sc, fb, m_by):
+    conn = get_db()
     c = conn.cursor()
-    c.execute("INSERT INTO record_of_work (login_id, lesson_date, subject, topic_taught, remarks) VALUES (?, ?, ?, ?, ?)", (lid, ldate, subj, topic, rem))
+    now_str = local_now().strftime("%Y-%m-%d %H:%M")
+    c.execute("SELECT id FROM exam_marks WHERE school_code=%s AND exam_year=%s AND term_name=%s AND class_level=%s AND adm_no=%s AND subject_name=%s", (sc, yr, trm, cls, adm.strip(), subj.strip()))
+    existing = c.fetchone()
+    if existing:
+        c.execute("UPDATE exam_marks SET student_name=%s, score=%s, max_score=%s, teacher_feedback=%s, marked_by=%s, marked_at=%s WHERE id=%s", (sname.strip(), float(score), float(max_sc), fb, m_by, now_str, existing[0]))
+    else:
+        c.execute("INSERT INTO exam_marks (school_code, exam_year, term_name, class_level, adm_no, student_name, subject_name, score, max_score, teacher_feedback, marked_by, marked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (sc, yr, trm, cls, adm.strip(), sname.strip(), subj.strip(), float(score), float(max_sc), fb, m_by, now_str))
     conn.commit()
     conn.close()
 
-def get_records_of_work(lid):
-    conn = sqlite3.connect("ai_brain_teachers.db")
+def get_exam_marks(sc):
+    conn = get_db()
     c = conn.cursor()
-    c.execute("SELECT lesson_date, subject, topic_taught, remarks FROM record_of_work WHERE login_id=? ORDER BY id DESC", (lid,))
+    c.execute("SELECT id, exam_year, term_name, class_level, adm_no, student_name, subject_name, score, max_score, teacher_feedback, marked_by, marked_at FROM exam_marks WHERE school_code=%s ORDER BY id ASC", (sc,))
     rows = c.fetchall()
     conn.close()
     return rows
 
-init_db()
+def save_fee_structure(sc, yr, trm, cls, tuit, board, act):
+    tot = float(tuit) + float(board) + float(act)
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("SELECT id FROM fee_structures WHERE school_code=%s AND exam_year=%s AND term_name=%s AND class_level=%s", (sc, yr, trm, cls))
+    ex = c.fetchone()
+    if ex:
+        c.execute("UPDATE fee_structures SET tuition_fee=%s, boarding_or_lunch=%s, activity_and_exam=%s, total_required=%s WHERE id=%s", (float(tuit), float(board), float(act), tot, ex[0]))
+    else:
+        c.execute("INSERT INTO fee_structures (school_code, exam_year, term_name, class_level, tuition_fee, boarding_or_lunch, activity_and_exam, total_required) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", (sc, yr, trm, cls, float(tuit), float(board), float(act), tot))
+    conn.commit()
+    conn.close()
 
-if "logged_in" not in st.session_state:
-    st.session_state.logged_in = False
+def get_fee_structures(sc):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("SELECT id, exam_year, term_name, class_level, tuition_fee, boarding_or_lunch, activity_and_exam, total_required FROM fee_structures WHERE school_code=%s ORDER BY class_level ASC, term_name ASC", (sc,))
+    rows = c.fetchall()
+    conn.close()
+    return rows
 
-if not st.session_state.logged_in:
-    st.title("👩‍🏫 AI Brain Teachers — Global Role-Aware Educator Co-Pilot")
-    st.caption("Ingia na Email au Simu • Msaidizi wa Walimu Kuanzia Primary Hadi University")
-    t_in, t_up, t_fp = st.tabs(["🔑 Ingia (Login)", "📝 Jisajili Mpya (Sign Up)", "🔄 Forgot Password"])
+def record_student_fee(sc, yr, trm, cls, adm, sname, tot_fee, paid_now, pmode):
+    conn = get_db()
+    c = conn.cursor()
+    now_str = local_now().strftime("%Y-%m-%d %H:%M")
+    c.execute("SELECT id, amount_paid FROM student_fees WHERE school_code=%s AND exam_year=%s AND term_name=%s AND class_level=%s AND adm_no=%s", (sc, yr, trm, cls, adm.strip()))
+    ex = c.fetchone()
+    if ex:
+        new_paid = float(ex[1]) + float(paid_now)
+        new_bal = max(0.0, float(tot_fee) - new_paid)
+        c.execute("UPDATE student_fees SET student_name=%s, total_fee=%s, amount_paid=%s, balance_due=%s, payment_mode=%s, last_updated=%s WHERE id=%s", (sname.strip(), float(tot_fee), new_paid, new_bal, pmode, now_str, ex[0]))
+    else:
+        bal = max(0.0, float(tot_fee) - float(paid_now))
+        c.execute("INSERT INTO student_fees (school_code, exam_year, term_name, class_level, adm_no, student_name, total_fee, amount_paid, balance_due, payment_mode, last_updated) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (sc, yr, trm, cls, adm.strip(), sname.strip(), float(tot_fee), float(paid_now), bal, pmode, now_str))
+    conn.commit()
+    conn.close()
+
+def get_student_fees(sc):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("SELECT id, exam_year, term_name, class_level, adm_no, student_name, total_fee, amount_paid, balance_due, payment_mode, last_updated FROM student_fees WHERE school_code=%s ORDER BY class_level ASC, term_name ASC, id ASC", (sc,))
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def add_teacher_work_log(sc, tname, role, cls, act_type, details):
+    conn = get_db()
+    c = conn.cursor()
+    now_dt = local_now()
+    c.execute("INSERT INTO teacher_work_logs (school_code, log_date, log_time, teacher_name, role_title, class_level, activity_type, details) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", (sc, now_dt.strftime("%Y-%m-%d"), now_dt.strftime("%H:%M:%S"), tname, role, cls, act_type, details.strip()))
+    conn.commit()
+    conn.close()
+
+def get_teacher_work_logs(sc):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("SELECT id, log_date, log_time, teacher_name, role_title, class_level, activity_type, details FROM teacher_work_logs WHERE school_code=%s ORDER BY id DESC", (sc,))
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def add_school_visitor(sc, vname, vid, purp, host):
+    conn = get_db()
+    c = conn.cursor()
+    now_dt = local_now()
+    c.execute("INSERT INTO school_visitors (school_code, visit_date, time_in, time_out, visitor_name, id_or_phone, purpose, person_visited) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)", (sc, now_dt.strftime("%Y-%m-%d"), now_dt.strftime("%H:%M:%S"), "Ndani ya Shule", vname.strip(), vid.strip(), purp.strip(), host.strip()))
+    conn.commit()
+    conn.close()
+
+def signout_school_visitor(vid, sc):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("UPDATE school_visitors SET time_out=%s WHERE id=%s AND school_code=%s", (local_now().strftime("%H:%M:%S"), vid, sc))
+    conn.commit()
+    conn.close()
+
+def get_school_visitors(sc):
+    conn = get_db()
+    c = conn.cursor()
+    c.execute("SELECT id, visit_date, time_in, time_out, visitor_name, id_or_phone, purpose, person_visited FROM school_visitors WHERE school_code=%s ORDER BY id ASC", (sc,))
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def add_school_archive(sc, sname, cat, subj, det, qty, rec_by):
+    conn = get_db()
+    c = conn.cursor()
+    now_dt = local_now()
+    c.execute("INSERT INTO school_master_archive (school_code, school_name, rec_date, rec_time, category, subject_name, details, amount_or_qty, recorded_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", (sc, sname, now_dt.strftime("%Y-%m-%d"), now_dt.strftime("%H:%M:%S"), cat, subj.strip(), det.strip(), str(qty).strip(), rec_by))
+    conn.commit()
+    conn.close()
+
+def get_school_archive(sc):
+    conn = get_db()
+    c = conn.cursor()
+if "sch_logged_in" not in st.session_state:
+    st.session_state.sch_logged_in = False
+
+if not st.session_state.sch_logged_in:
+    st.title("🏫 AI Brain Teachers — CBC/CBE, Exam Broadsheet & School Management")
+    st.caption("Kenya CBC/CBE (Grade 1–12), 8-4-4 Transition (hadi 2027), TVET/University & Global Curricula")
+    t_in, t_prn, t_tch, t_fp = st.tabs([
+        "🔑 Ingia (School Login)",
+        "🏛️ Sajili Shule (Principal / Owner Only)",
+        "👩‍🏫 Sajili Mwalimu (Kwa Siri ya Principal)",
+        "🔄 Forgot Password"
+    ])
 
     with t_in:
-        l_id = st.text_input("📧 Email au Namba ya Simu:", key="l_id")
-        l_pw = st.text_input("🔒 Password:", type="password", key="l_pw")
-        if st.button("🚀 Ingia Kwenye Darasa Lako", use_container_width=True):
-            u = login_educator(l_id, l_pw)
+        l_sc = st.text_input("🏛️ Namba ya Shule (School Code):", key="sl_sc")
+        l_id = st.text_input("📧 Email au Simu:", key="sl_id")
+        l_pw = st.text_input("🔒 Password:", type="password", key="sl_pw")
+        if st.button("🚀 Ingia Kwenye Mfumo wa Shule", use_container_width=True):
+            u = login_school_user(l_id, l_sc, l_pw)
             if u:
-                st.session_state.logged_in = True
-                st.session_state.login_id = l_id.lower().strip()
-                st.session_state.full_name = u[0]
-                st.session_state.school_name = u[1]
-                st.session_state.subject_area = u[2]
-                st.session_state.avatar_b64 = u[3]
-                st.rerun()
-            else:
-                st.error("❌ Email/Simu au Password si sahihi.")
-
-    with t_up:
-        r_nm = st.text_input("👨‍🏫 Jina Kamili la Mwalimu / Lecturer:")
-        r_sc = st.text_input("🏫 Jina la Shule / Chuo:")
-        r_sb = st.text_input("📘 Masomo Unayofundisha:")
-        r_id = st.text_input("📧 Email au Namba ya Simu:")
-        r_pw = st.text_input("🔒 Weka Password:", type="password")
-        r_pn = st.text_input("🛡️ Weka 4-Digit Recovery PIN:", max_chars=6)
-        r_av = st.file_uploader("📸 Optional: Picha Yako:", type=["jpg", "jpeg", "png", "webp"])
-        if st.button("✅ Fungua Akaunti ya Mwalimu", use_container_width=True):
-            if r_nm and r_sc and r_id and len(r_pw) >= 4 and len(r_pn) >= 4:
-                if register_educator(r_id, r_nm, r_sc, r_sb or "General", r_pw, r_pn, process_avatar(r_av)):
-                    st.success("🎉 Akaunti imeundwa! Ingia sasa kwenye 'Ingia (Login)'.")
+                if u[7] == 0:
+                    st.error("🚫 Akaunti yako imefungiwa na Mkuu wa Shule (Principal).")
                 else:
-                    st.warning("⚠️ Akaunti hiyo tayari ipo.")
+                    st.session_state.sch_logged_in = True
+                    st.session_state.s_email = l_id.lower().strip()
+                    st.session_state.s_full_name = u[0]
+                    st.session_state.s_school_name = u[1]
+                    st.session_state.s_role = u[2]
+                    st.session_state.s_assigned_class = u[3]
+                    st.session_state.s_assigned_subject = u[4]
+                    st.session_state.s_avatar = u[5]
+                    st.session_state.s_is_principal = (u[6] == 1)
+                    st.session_state.s_school_code = u[8]
+                    st.rerun()
+            else:
+                st.error("❌ School Code, Email/Simu, au Password si sahihi.")
+
+    with t_prn:
+        st.warning("🛡️ Sehemu hii ni ya Mkuu wa Shule (Principal / Director / Dean) pekee.")
+        p_sname = st.text_input("🏫 Jina Rasmi la Shule / Chuo:")
+        p_scode = st.text_input("🆔 Tengeneza Namba ya Shule (School Code):")
+        p_sec = st.text_input("🔐 Tengeneza Neno la Siri la Mkuu wa Shule (Principal Secret Key):", type="password")
+        p_name = st.text_input("👤 Jina Kamili la Mkuu wa Shule (Principal):")
+        p_id = st.text_input("📧 Email au Simu ya Principal:")
+        p_pw = st.text_input("🔒 Password ya Kuingia:", type="password")
+        p_pin = st.text_input("🛡️ Recovery PIN (4-6 digits):", max_chars=6, key="p_pin")
+        p_av = st.file_uploader("📸 Optional: Nembo ya Shule / Picha:", type=["jpg", "jpeg", "png", "webp"], key="p_av")
+        if st.button("✅ Sajili Shule & Funga Mfumo kwa Siri ya Principal", use_container_width=True):
+            if p_sname and p_scode and len(p_sec) >= 4 and p_name and p_id and len(p_pw) >= 4 and len(p_pin) >= 4:
+                ok, msg = register_school_principal(p_scode, p_sname, p_name, p_id, p_pw, p_pin, p_sec, process_img(p_av, (220, 220)))
+                if ok:
+                    st.success(f"🎉 {msg}")
+                else:
+                    st.error(f"⚠️ {msg}")
+            else:
+                st.warning("⚠️ Jaza sehemu zote muhimu.")
+
+    with t_tch:
+        st.info("🔒 Lazima uwe na School Code na Neno la Siri ulilopewa na Mkuu wa Shule (Principal).")
+        tc_sc = st.text_input("🏛️ Namba ya Shule (School Code):")
+        tc_sec = st.text_input("🔐 Neno la Siri la Principal (Secret Key):", type="password")
+        tc_nm = st.text_input("👩‍🏫 Jina Kamili la Mwalimu:")
+        tc_rl = st.selectbox("🎓 Wadhifa Shuleni:", [
+            "Subject Teacher (Mwalimu wa Somo)",
+            "Class Teacher (Mwalimu wa Darasa)",
+            "Head of Department (HOD) / Senior Teacher",
+            "Deputy Principal (Naibu Mkuu wa Shule)",
+            "School Bursar / Accountant (Mhasibu)",
+            "University / TVET Lecturer"
+        ])
+        tc_cls = st.text_input("📚 Darasa Unalofundisha / Kusimamia:")
+        tc_sub = st.text_input("📖 Somo Lako (Subject):")
+        tc_id = st.text_input("📧 Email au Simu Yako:")
+        tc_pw = st.text_input("🔒 Weka Password Yako:", type="password")
+        tc_pn = st.text_input("🛡️ Recovery PIN (4-6 digits):", max_chars=6, key="tc_pn")
+        tc_av = st.file_uploader("📸 Optional: Picha Yako:", type=["jpg", "jpeg", "png", "webp"], key="tc_av")
+        if st.button("✅ Jiunge na Shule", use_container_width=True):
+            if tc_sc and tc_sec and tc_nm and tc_id and len(tc_pw) >= 4 and len(tc_pn) >= 4:
+                ok, msg = register_school_teacher(tc_sc, tc_sec, tc_nm, tc_rl, tc_cls or "General", tc_sub or "General", tc_id, tc_pw, tc_pn, process_img(tc_av, (220, 220)))
+                if ok:
+                    st.success(f"🎉 {msg}")
+                else:
+                    st.error(f"🚫 {msg}")
             else:
                 st.warning("⚠️ Jaza sehemu zote muhimu.")
 
     with t_fp:
-        f_id = st.text_input("📧 Email au Namba Yako:", key="f_id")
-        f_pn = st.text_input("🛡️ Recovery PIN Yako:", type="password", key="f_pn")
-        f_np = st.text_input("🔑 Password Mpya:", type="password", key="f_np")
+        f_sc = st.text_input("🏛️ School Code:", key="sf_sc")
+        f_id = st.text_input("📧 Email au Simu:", key="sf_id")
+        f_pn = st.text_input("🛡️ Recovery PIN:", type="password", key="sf_pn")
+        f_np = st.text_input("🔑 Password Mpya:", type="password", key="sf_np")
         if st.button("🔄 Badilisha Password", use_container_width=True):
-            if f_id and f_pn and len(f_np) >= 4 and reset_educator_pw(f_id, f_pn, f_np):
+            if f_sc and f_id and f_pn and len(f_np) >= 4 and reset_school_pw(f_id, f_sc, f_pn, f_np):
                 st.success("✅ Password imebadilishwa!")
             else:
                 st.error("❌ Taarifa si sahihi.")
     st.stop()
-h1, h2, h3 = st.columns([1, 4, 1])
-with h1:
-    if st.session_state.get("avatar_b64"):
-        st.image(base64.b64decode(st.session_state.avatar_b64), width=80)
+
+top1, top2, top3 = st.columns([1, 5, 1.3])
+with top1:
+    if st.session_state.get("s_avatar"):
+        st.image(base64.b64decode(st.session_state.s_avatar), width=80)
     else:
-        st.markdown("### 👨‍🏫")
-with h2:
+        st.markdown("### 🏫")
+with top2:
     st.markdown(f"""
-    <div class="role-card">
-        <h3 style="margin:0;">🏫 {st.session_state.school_name}</h3>
-        <p style="margin:4px 0 0 0; color:#A7F3D0 !important;">👤 <b>{st.session_state.full_name}</b> • 📘 {st.session_state.subject_area} • 🧠 First-Principles Educator AI</p>
+    <div class="school-banner">
+        <h3 style="margin:0;">🏫 {st.session_state.s_school_name} <span style="font-size:13px;">(Code: {st.session_state.s_school_code})</span></h3>
+        <p style="margin:4px 0 0 0;">👩‍🏫 <b>{st.session_state.s_full_name}</b> • 🎓 {st.session_state.s_role} • 📚 {st.session_state.s_assigned_class} ({st.session_state.s_assigned_subject})</p>
     </div>
     """, unsafe_allow_html=True)
-with h3:
+with top3:
     if st.button("🚪 Logout", use_container_width=True):
-        st.session_state.logged_in = False
+        st.session_state.sch_logged_in = False
         st.rerun()
 
-g1, g2, g3, g4 = st.columns(4)
-with g1:
-    country = st.selectbox("🌍 Nchi / Mtaala:", ["🇰🇪 Kenya (KICD / CBC / KNEC)", "🇺🇬 Uganda (NCDC / UNEB)", "🇹🇿 Tanzania (TIE / NECTA)", "🇳🇬 Nigeria (NERDC / WAEC)", "🇿🇦 South Africa (CAPS / DBE)", "🇬🇧 UK (National Curriculum)", "🇺🇸 USA (Common Core / AP)", "🇨🇳 China (MOE National)", "🇮🇳 India (NCERT / CBSE)", "🇨🇦 Canada (Provincial)"])
-with g2:
-    edu_level = st.selectbox("🎓 Ngazi ya Shule:", ["1. Primary School", "2. Junior Secondary", "3. High School", "4. TVET / Technical College", "5. University"])
-with g3:
-    teacher_role = st.selectbox("🎖️ Cheo / Wadhifa Wako:", [
-        "Subject Teacher / Tutor",
-        "Class Teacher",
-        "Senior Teacher",
-        "Head of Department (HoD)",
-        "Teacher on Duty (ToD)",
-        "Deputy Principal / Principal / Dean",
-        "University Lecturer / Professor"
-    ])
-with g4:
-    lang_map = {
-        "🇰🇪🇹🇿 Kiswahili": ("sw", "sw-KE"),
-        "🌍 English": ("en", "en-GB"),
-        "🇺🇬 Luganda": ("en", "en-UG"),
-        "🇳🇬 Hausa": ("ha", "ha-NG"),
-        "🇳🇬 Yorùbá": ("yo", "yo-NG"),
-        "🇳🇬 Igbo": ("ig", "ig-NG"),
-        "🇿🇦 isiZulu": ("zu", "zu-ZA"),
-        "🇿🇦 Afrikaans": ("af", "af-ZA"),
-        "🇨🇦 Français": ("fr", "fr-FR"),
-        "🇨🇳 普通话 (Chinese)": ("zh", "zh-CN"),
-        "🇮🇳 हिन्दी (Hindi)": ("hi", "hi-IN"),
-        "🇸🇦 العربية (Arabic)": ("ar", "ar-SA"),
-        "🇪🇸 Español": ("es", "es-ES")
-    }
-    pref_lang = st.selectbox("🗣️ Lugha Yako:", list(lang_map.keys()))
+if st.session_state.get("s_is_principal"):
+    with st.expander("🔒 Udhibiti wa Mkuu wa Shule (Principal Vault — Walimu & Ruhusa)", expanded=False):
+        t_list = get_school_teachers(st.session_state.s_school_code)
+        for t_em, t_nm, t_rl, t_cl, t_sb, is_pr, is_ac in t_list:
+            if is_pr == 0:
+                c1, c2 = st.columns([4, 1])
+                c1.write(f"**{t_nm}** — {t_rl} | Darasa: `{t_cl}` | Somo: `{t_sb}` | Hali: **{'Ana Ruhusa' if is_ac == 1 else 'Amefungiwa'}**")
+                if is_ac == 1:
+                    if c2.button("🚫 Fungia", key=f"sblk_{t_em}"):
+                        toggle_teacher_access(t_em, st.session_state.s_school_code, 0)
+                        st.rerun()
+                else:
+                    if c2.button("✅ Rudisha Ruhusa", key=f"sunblk_{t_em}"):
+                        toggle_teacher_access(t_em, st.session_state.s_school_code, 1)
+                        st.rerun()
+g_c1, g_c2, g_c3, g_c4 = st.columns(4)
+with g_c1:
+    cur_choice = st.selectbox("🌍 Nchi & Mtaala (Curriculum):", list(COUNTRY_TZ.keys()))
+    st.session_state.active_tz = COUNTRY_TZ.get(cur_choice, "Africa/Nairobi")
+with g_c2:
+    all_levels = [
+        "Grade 1 (CBC Lower Primary)", "Grade 2 (CBC Lower Primary)", "Grade 3 (CBC Lower Primary)",
+        "Grade 4 (CBC Upper Primary)", "Grade 5 (CBC Upper Primary)", "Grade 6 (CBC KPSEA)",
+        "Grade 7 (CBC Junior School)", "Grade 8 (CBC Junior School)", "Grade 9 (CBC KJSEA)",
+        "Grade 10 (CBC Senior School)", "Grade 11 (CBC Senior School)", "Grade 12 (CBC Senior School)",
+        "Form 3 (8-4-4 Transition)", "Form 4 (8-4-4 Final Cohort hadi 2027)",
+        "TVET / Technical College", "University Undergraduate / Postgraduate", "International Class / Year"
+    ]
+    sel_class = st.selectbox("🎓 Darasa / Ngazi (Class / Grade):", all_levels, index=9)
+with g_c3:
+    sel_term = st.selectbox("📅 Muhula (Term / Semester):", ["Term 1", "Term 2", "Term 3", "Semester 1", "Semester 2"])
+with g_c4:
+    sel_year = st.text_input("🗓️ Mwaka (Year):", value=str(local_now().year))
 
-whisper_iso, tts_locale = lang_map[pref_lang]
-
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-    "📋 1. Kazi za Cheo Chako",
-    "🧠 2. Pre-Class AI & Snap-Solve",
-    "📚 3. Lesson Prep & Next Lesson",
-    "🎬 4. Auto Teaching Videos",
-    "🚀 5. Jifunze Ujuzi Mpya",
-    "🗂️ 6. Kazi Zangu & Record of Work"
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+    "✍️ 1. AI Auto-Mark Mtihani (Kamera & Batch)",
+    "🏆 2. Broadsheet & Mpangilio wa Masomo",
+    "💵 3. Fee Structure, Karo & Madeni",
+    "👩‍🏫 4. Kazi za Walimu & Class Teacher",
+    "🚪 5. Daftari la Wageni Shuleni",
+    "🏛️ 6. Rekodi Zote za Shule (Principal)",
+    "🤖 7. Msaidizi wa Mtaala & Somo"
 ])
 
 with tab1:
-    st.subheader(f"📋 Kituo cha Kazi: {teacher_role} ({country} — {edu_level})")
-    st.caption("AI inajua kazi zote za cheo chako na inahifadhi hatua zako ili uendelee pale ulipoachia.")
+    st.subheader(f"✍️ Sahihisha Mtihani Kwa Kamera ({sel_class} — {sel_term} {sel_year})")
+    st.caption("Piga picha karatasi ya mtihani au pakia picha nyingi kwa pamoja. AI inasoma jina la mwanafunzi kwenye karatasi, inasahihisha, na inapiga hesabu ya Total Marks na Grade kiotomatiki.")
 
-    if "active_duty_doc" not in st.session_state:
-        st.session_state.active_duty_doc = ""
-    if "active_duty_title" not in st.session_state:
-        st.session_state.active_duty_title = f"{teacher_role} - {country}"
+    m1, m2 = st.columns(2)
+    with m1:
+        st_subj = st.text_input("📖 Jina la Somo:", value=st.session_state.s_assigned_subject if st.session_state.s_assigned_subject != "All Subjects" else "")
+    with m2:
+        max_sc_in = st.number_input("💯 Jumla ya Alama za Mtihani (Out of):", min_value=10.0, value=100.0, step=10.0)
 
-    duty_task = st.text_area("✍️ Andika kazi unayotaka AI ikufanyie au iongeze kwenye kazi yako iliyopo:", height=85)
-    if st.button(f"⚡ Tekeleza / Endeleza Kazi ya {teacher_role}", use_container_width=True):
-        prev_context = f"\n\nEXISTING SAVED WORK TO CONTINUE FROM:\n{st.session_state.active_duty_doc}" if st.session_state.active_duty_doc else ""
-        role_prompt = f"""
-        You are an expert School Operations & Governance AI executing the real duties of a **{teacher_role}** at {st.session_state.school_name} in {country} ({edu_level}).
-        Educator: {st.session_state.full_name} | Subject Area: {st.session_state.subject_area} | Language: {pref_lang}.
-        Task Request: "{duty_task if duty_task.strip() else f'Execute complete daily/weekly operational duties, official registers, reports, and templates required of a {teacher_role} in {country}.'}"
-        {prev_context}
+    ms_notes = st.text_area("📋 Mwongozo wa Masahihisho / Majibu Sahihi (Marking Scheme — Optional):", height=70)
 
-        RULES:
-        1. Act directly as an expert assistant performing the exact administrative and academic tasks of a **{teacher_role}** in {country} (e.g., for Class Teacher: attendance tracking, student welfare/discipline logs, parent communication, class academic tracking; for Senior Teacher: teacher mentorship, quality assurance, lesson observation; for HoD: syllabus coverage audits, departmental exams & requisitions; for ToD: weekly school duty reports).
-        2. If existing work is provided above, seamlessly continue, update, or expand from where the teacher left off without losing previous progress.
-        3. Respond fluently in **{pref_lang}**.
-        """
-        with st.spinner(f"AI inafanya kazi ya {teacher_role}..."):
-            rr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": role_prompt}], temperature=0.2, max_tokens=2400)
-            st.session_state.active_duty_doc = rr.choices[0].message.content
-            save_teacher_work(st.session_state.login_id, f"📋 [{teacher_role}] {duty_task[:30] or country}", st.session_state.active_duty_doc)
-            st.success("✅ Kazi imetekelezwa na kuhifadhiwa! Unaweza kurudi muda wowote na kuendelea pale ulipoachia.")
+    mk_mode = st.radio("📸 Chagua Njia ya Kusahihisha:", [
+        "📷 Kamera ya Moja Kwa Moja (Piga Picha Karatasi)",
+        "🖼️ Pakia Karatasi Nyingi Kwa Mpigo (Batch Multi-Photo Grading — hadi 100)",
+        "🔢 Weka Alama Moja Kwa Moja (Direct Score Entry)"
+    ], horizontal=True)
 
-    if st.session_state.active_duty_doc:
-        st.markdown("---")
-        st.markdown(st.session_state.active_duty_doc)
-        c_dl, c_clr = st.columns(2)
-        with c_dl:
-            st.download_button("🖨️ Pakua Kazi Hii (.TXT)", data=st.session_state.active_duty_doc.encode("utf-8"), file_name=f"{teacher_role.replace(' ','_')}_Work.txt", mime="text/plain", use_container_width=True)
-        with c_clr:
-            if st.button("🆕 Anza Kazi Mpya Safi", use_container_width=True):
-                st.session_state.active_duty_doc = ""
-                st.rerun()
-with tab2:
-    st.subheader("🧠 Pre-Class AI Coach, Sauti & Snap-Solve (Piga Picha Kazi Yoyote)")
-    st.caption("Uliza swali gumu kabla ya kuingia darasani, zungumza kwa sauti, au pakia picha ya swali/kazi yoyote AI ikutatue hatua kwa hatua.")
+    if mk_mode == "📷 Kamera ya Moja Kwa Moja (Piga Picha Karatasi)":
+        c_cam, c_info = st.columns([1.2, 1])
+        with c_cam:
+            ex_cam = st.camera_input("📷 Elekeza Kamera Kwenye Karatasi ya Mtihani:")
+        with c_info:
+            man_adm = st.text_input("🆔 Adm No (Acha wazi kama imeandikwa kwenye karatasi):", key="c_adm")
+            man_name = st.text_input("👤 Jina la Mwanafunzi (Acha wazi kama limeandikwa kwenye karatasi):", key="c_nam")
 
-    if "coach_history" not in st.session_state:
-        st.session_state.coach_history = []
+        if ex_cam is not None:
+            st.image(ex_cam, caption="📄 Karatasi Iliyopigwa", width=320)
 
-    snap_photo = st.file_uploader("📸 Piga / Pakia Picha ya Swali, Kitabu, au Kazi Yoyote:", type=["jpg", "jpeg", "png", "webp"])
-    if snap_photo and st.button("🔍 Tatua Kazi Iliyo Kwenye Picha Hatua Kwa Hatua", use_container_width=True):
-        b64_work = img_to_b64(snap_photo)
-        vis_prompt = f"""
-        You are a master educator and subject specialist assisting {st.session_state.full_name} ({teacher_role}, {country} - {edu_level}, Subject: {st.session_state.subject_area}) before class.
-        Preferred Language: {pref_lang}.
-        Examine the uploaded image carefully:
-        1. Transcribe/identify the exact problem, diagram, or task shown.
-        2. Solve it step-by-step from first principles with 100% accuracy.
-        3. Explain clearly how the teacher can present and simplify this concept to students in class, including common student mistakes to watch out for.
-        Respond in {pref_lang}.
-        """
-        with st.spinner("👁️ AI inasoma picha na kutatua kazi hatua kwa hatua..."):
-            for m_id in ["meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3.8-27b", "meta-llama/llama-4-maverick-17b-128e-instruct"]:
-                try:
-                    vr = client.chat.completions.create(
-                        model=m_id,
-                        messages=[{"role": "user", "content": [{"type": "text", "text": vis_prompt}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_work}"}}]}],
-                        temperature=0.2, max_tokens=1800
-                    )
-                    sol_txt = vr.choices[0].message.content
-                    st.session_state.coach_history.append({"role": "assistant", "content": f"**📸 Suluhisho la Picha:**\n\n{sol_txt}"})
-                    save_teacher_work(st.session_state.login_id, f"📸 [Snap-Solve] {st.session_state.subject_area}", sol_txt)
-                    break
-                except Exception:
-                    continue
-
-    vc1, vc2 = st.columns([3, 1])
-    with vc1:
-        voice_clip = st.audio_input(f"🎤 Zungumza na AI kabla ya kipindi ({pref_lang}):")
-    with vc2:
-        st.write("")
-        if st.button("🗑️ Futa Chat", use_container_width=True):
-            st.session_state.coach_history = []
-            st.rerun()
-
-    q_input = st.chat_input(f"Uliza swali lolote la somo lako kabla ya kuingia darasani ({pref_lang})...")
-    active_q = q_input.strip() if q_input else None
-
-    if voice_clip is not None:
-        ab = voice_clip.getvalue()
-        if st.session_state.get("last_ab") != len(ab):
-            st.session_state.last_ab = len(ab)
-            try:
-                tr = client.audio.transcriptions.create(file=("q.wav", ab), model="whisper-large-v3-turbo", language=whisper_iso, response_format="json")
-                if len(tr.text.strip()) >= 2:
-                    active_q = tr.text.strip()
-                else:
-                    st.warning("🔇 Sijasikia vizuri, tafadhali rudia.")
-            except Exception:
-                st.warning("🔇 Sijasikia vizuri au sauti haikufika.")
-
-    if active_q:
-        st.session_state.coach_history.append({"role": "user", "content": active_q})
-        sys_p = f"You are an elite Academic Co-Pilot preparing {st.session_state.full_name} ({teacher_role}, {country}, {edu_level}, Subject: {st.session_state.subject_area}) before entering class. Respond in {pref_lang}. Think from first principles with zero errors. If you do not know a specific fact with certainty, state clearly that you do not know and never guess."
-        msgs = [{"role": "system", "content": sys_p}] + st.session_state.coach_history[-10:]
-        with st.spinner("🧠 AI inakuandaa kabla ya kuingia darasani..."):
-            cr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=msgs, temperature=0.2, max_tokens=1600)
-            st.session_state.coach_history.append({"role": "assistant", "content": cr.choices[0].message.content})
-
-    for msg in st.session_state.coach_history:
-        with st.chat_message(msg["role"], avatar="👨‍🏫" if msg["role"] == "user" else "🧠"):
-            st.markdown(msg["content"])
-with tab3:
-    st.subheader("📚 Lesson Prep, Practicals, Labeled Diagrams & Auto-Next Lesson")
-    lc1, lc2, lc3 = st.columns(3)
-    with lc1:
-        prep_subj = st.text_input("📘 Somo / Course:", value=st.session_state.subject_area)
-    with lc2:
-        prep_class = st.text_input("🏫 Darasa / Mwaka:", value="Grade 8 / Form 3 / Year 1")
-    with lc3:
-        prep_dur = st.text_input("⏱️ Muda wa Kipindi:", value="80 Minutes (Double Practical)" if "Lab" in st.session_state.get("last_prep_type", "") else "40 Minutes")
-
-    current_topic = st.text_area("🎯 Mada ya Leo (Current Topic / Practical Experiment):", height=80)
-    opt_l1, opt_l2 = st.columns([2, 1])
-    with opt_l1:
-        prep_type = st.selectbox("📑 Chagua Unachotaka Kuandaa:", [
-            "Complete Lesson Plan + Labeled Chalkboard Notes + Student Practice",
-            "Practical Lesson / Lab & Workshop Demonstration + Observation Table",
-            "Detailed Classroom Teaching Notes with Well-Labeled Diagrams",
-            "Termly Scheme of Work (Kulingana na Mtaala wa Nchi)",
-            "Student Practice Assessment / Classwork Assignment + Marking Key"
-        ])
-        st.session_state.last_prep_type = prep_type
-    with opt_l2:
-        st.write("")
-        include_labeled_diag = st.checkbox("🖼️ Weka Michoro Yenye Lebo (Notes / Apparatus)", value=True)
-
-    pb1, pb2 = st.columns(2)
-    btn_prep_now = pb1.button("✨ Andaa Somo / Practical ya Leo", use_container_width=True)
-    btn_next_lesson = pb2.button("⏭️ AUTO-PREPARE SOMO LINALOFUATA", use_container_width=True)
-
-    if (btn_prep_now or btn_next_lesson) and current_topic.strip():
-        is_next = btn_next_lesson
-        is_prac = "Practical" in prep_type
-        diag_instruction = f"VISUAL DIAGRAM RULE: Reason strictly from the subject ({prep_subj}) and topic ({current_topic}). Synthesize 1 or 2 clean, accurate, well-labeled inline SVG diagrams (width='640' height='280' viewBox='0 0 640 280') on a white background (<rect width='640' height='280' fill='#ffffff' stroke='#000000' stroke-width='2'/>) showing the exact biological/scientific structure or laboratory/workshop apparatus setup with clear pointer lines and text labels. Wrap each SVG strictly between [[SVG_START]] and [[SVG_END]]!" if include_labeled_diag else "DO NOT include any [[SVG_START]] tags."
-        prac_instruction = "PRACTICAL LESSON REQUIREMENTS: Structure this as a hands-on Practical Class including: (1) Complete List of Apparatus, Reagents, Tools & Materials Needed, (2) Mandatory Lab/Workshop Safety Precautions, (3) Step-by-Step Experimental/Practical Procedure, (4) Blank Markdown Observation/Data Table for students to record findings, and (5) Expected Practical Results, Analysis Questions & Teacher's Answer Key." if is_prac else "Include official curriculum Lesson Development (Introduction, Body, Conclusion), Chalkboard Teaching Notes, Student Practice Questions, and Teacher's Answer Key."
-        task_directive = f"Deduce the NEXT sequential syllabus topic after '{current_topic}' in {country} ({edu_level}) for {prep_subj}, and prepare a complete lesson/practical for that NEXT topic!" if is_next else f"Prepare a complete, curriculum-aligned {prep_type} for the topic: '{current_topic}'."
-
-        prep_prompt = f"""
-        You are a Senior Curriculum Specialist & Master Educator for {st.session_state.school_name} ({country} — {edu_level}), assisting {st.session_state.full_name} ({teacher_role}).
-        Subject: {prep_subj} | Class: {prep_class} | Duration: {prep_dur} | Language: {pref_lang}.
-        {task_directive}
-
-        EXECUTION RULES:
-        1. Follow the official curriculum structure of {country} at {edu_level}.
-        2. {prac_instruction}
-        3. {diag_instruction}
-        4. Write fluently in {pref_lang}.
-        """
-        with st.spinner("📚 AI inaandaa somo, practical setup, na michoro yenye lebo..."):
-            pr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": prep_prompt}], temperature=0.2, max_tokens=3000)
-            st.session_state.lesson_out = pr.choices[0].message.content
-            tag_lbl = "⏭️ [NEXT LESSON]" if is_next else ("🔬 [PRACTICAL]" if is_prac else "📚 [LESSON PREP]")
-            save_teacher_work(st.session_state.login_id, f"{tag_lbl} {prep_subj} - {current_topic[:35]}", st.session_state.lesson_out)
-            log_record_of_work(st.session_state.login_id, str(pd.Timestamp.now().date()), prep_subj, f"{'(Next) ' if is_next else ''}{current_topic}", "Practical Ready" if is_prac else "Prepared & Ready")
-            st.success("✅ Limeandaliwa na kuhifadhiwa kwenye Record of Work!")
-
-    if "lesson_out" in st.session_state:
-        raw_lesson = st.session_state.lesson_out
-        svg_chunks = re.split(r"(\[\[SVG_START\]\].*?\[\[SVG_END\]\])", raw_lesson, flags=re.DOTALL)
-        printable_html = ""
-        for chunk in svg_chunks:
-            if chunk.startswith("[[SVG_START]]") and chunk.endswith("[[SVG_END]]"):
-                svg_code = chunk.replace("[[SVG_START]]", "").replace("[[SVG_END]]", "").strip()
-                st.markdown(f'<div style="background:#FFFFFF; padding:12px; border-radius:10px; text-align:center; margin:12px 0;">{svg_code}</div>', unsafe_allow_html=True)
-                printable_html += f'<div style="text-align:center; margin:14px 0;">{svg_code}</div>'
+        if st.button("⚡ AI Sahihisha Karatasi Hii & Hifadhi Alama", use_container_width=True):
+            if not st_subj.strip() or ex_cam is None:
+                st.warning("⚠️ Andika jina la somo na upige picha ya karatasi kwanza.")
             else:
-                st.markdown(chunk)
-                printable_html += chunk.replace("\n", "<br>")
+                with st.spinner("🧠 AI inasoma jina la mwanafunzi na kusahihisha karatasi..."):
+                    b64_ex = process_img(ex_cam, (650, 650))
+                    gr_prompt = f"""You are an expert examiner for {cur_choice} ({sel_class}, Subject: {st_subj}, Out of {max_sc_in}).
+                    Marking Scheme: {ms_notes or 'Grade accurately using official curriculum standards'}.
+                    Read the student's Admission Number and Full Name from the top of the exam paper (if not visible, use Adm: '{man_adm or "AUTO"}', Name: '{man_name or "Student"}').
+                    Grade every question shown, calculate the exact total score out of {max_sc_in}, and write clear teacher feedback.
+                    Return ONLY valid JSON: {{"adm_no": "1024", "student_name": "Student Name", "score": 82, "feedback": "Detailed breakdown"}}"""
+                    try:
+                        vr = client.chat.completions.create(model="meta-llama/llama-4-scout-17b-16e-instruct", messages=[{"role": "user", "content": [{"type": "text", "text": gr_prompt}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_ex}"}}]}], temperature=0.1, max_tokens=1100)
+                        raw_g = vr.choices[0].message.content.strip()
+                        if "```json" in raw_g:
+                            raw_g = raw_g.split("```json", 1)[1].split("```", 1)[0].strip()
+                        elif "```" in raw_g:
+                            raw_g = raw_g.split("```", 1)[1].split("```", 1)[0].strip()
+                        gjson = json.loads(raw_g)
+                        final_adm = man_adm.strip() or str(gjson.get("adm_no", f"ADM-{local_now().strftime('%H%M%S')}"))
+                        final_nam = man_name.strip() or str(gjson.get("student_name", "Mwanafunzi"))
+                        sc_val = min(float(max_sc_in), max(0.0, float(gjson.get("score", 0))))
+                        pct_val = (sc_val / float(max_sc_in)) * 100.0
+                        fb_val = gjson.get("feedback", "")
+                        upsert_exam_mark(st.session_state.s_school_code, sel_year, sel_term, sel_class, final_adm, final_nam, st_subj, pct_val, 100.0, fb_val, st.session_state.s_full_name)
+                        add_teacher_work_log(st.session_state.s_school_code, st.session_state.s_full_name, st.session_state.s_role, sel_class, "Camera Exam Marking", f"Alisahihisha {st_subj} ya {final_nam} ({final_adm}): {sc_val}/{max_sc_in}")
+                        st.success(f"✅ Imesahihishwa! **{final_nam} ({final_adm})** — Alama: **{sc_val}/{max_sc_in} ({pct_val:.1f}%)** — Grade: **{calc_grade_rubric(pct_val, cur_choice + ' ' + sel_class)}**")
+                        st.markdown(fb_val)
+                    except Exception as e:
+                        st.error(f"⚠️ Hitilafu wakati wa kusahihisha: {e}")
 
-        full_notes_doc = f"<html><head><meta charset='utf-8'></head><body style='font-family: Times New Roman, serif; padding: 25px; color: #000;'><h2>{st.session_state.school_name.upper()} — {prep_subj.upper()}</h2><p><b>Teacher:</b> {st.session_state.full_name} | <b>Class:</b> {prep_class}</p><hr>{printable_html}</body></html>"
-        st.download_button("🖨️ Pakua Somo / Practical & Michoro Tayari Ku-Print (.HTML)", data=full_notes_doc.encode("utf-8"), file_name=f"Lesson_{prep_subj.replace(' ','_')}.html", mime="text/html", use_container_width=True)
-with tab4:
-    st.subheader("🎬 Auto Teaching Videos (Cheza Video Moja Kwa Moja Darasani)")
-    st.caption("Andika mada unayofundisha na mfumo utaleta video halisi za elimu zinazocheza moja kwa moja hapa.")
-    vid_topic = st.text_input("🔍 Mada ya Kutafutia Video:", value=st.session_state.subject_area)
-    if st.button("▶️ Tafuta & Cheza Video za Kufundishia", use_container_width=True):
-        if vid_topic.strip():
-            with st.spinner("🎬 Inatafuta video halisi za kufundishia..."):
-                import yt_dlp, urllib.parse
-                yt_domain = "www." + "youtube.com"
-                found_urls = []
-                try:
-                    ydl_opts = {"quiet": True, "extract_flat": True, "noplaylist": True}
-                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                        info = ydl.extract_info(f"ytsearch3:{vid_topic} {edu_level} lesson", download=False)
-                        for entry in info.get("entries", []):
-                            vid_id = entry.get("id", "")
-                            if vid_id:
-                                v_url = urllib.parse.urlunparse(("https", yt_domain, "/watch", "", urllib.parse.urlencode({"v": vid_id}), ""))
-                                found_urls.append((entry.get("title", "Video Lesson"), v_url))
-                except Exception:
-                    pass
-                st.session_state.found_yt_videos = found_urls
-                st.session_state.active_vid_topic = vid_topic.strip()
+    elif mk_mode == "🖼️ Pakia Karatasi Nyingi Kwa Mpigo (Batch Multi-Photo Grading — hadi 100)":
+        batch_files = st.file_uploader("📂 Chagua Picha Zote za Mitihani ya Wanafunzi (hadi 100):", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
+        if batch_files:
+            st.info(f"📑 Zimechaguliwa karatasi **{len(batch_files)}** za **{st_subj or 'Somo'}**.")
+        if st.button("🚀 Sahihisha Karatasi Zote Kiotomatiki & Hifadhi Kwenye Broadsheet", use_container_width=True):
+            if not st_subj.strip() or not batch_files:
+                st.warning("⚠️ Andika jina la somo na uchague picha za karatasi kwanza.")
+            else:
+                prog = st.progress(0)
+                batch_summary = []
+                for idx_f, bfile in enumerate(batch_files):
+                    try:
+                        b64_b = process_img(bfile, (650, 650))
+                        gp = f"Grade this {sel_class} {st_subj} exam out of {max_sc_in} ({cur_choice}). Scheme: {ms_notes or 'Official rubric'}. Extract student Adm No and Name from paper (fallback Name: '{bfile.name}'). Return ONLY JSON: {{\"adm_no\": \"101\", \"student_name\": \"Student Name\", \"score\": 75, \"feedback\": \"Short summary\"}}"
+                        vr = client.chat.completions.create(model="meta-llama/llama-4-scout-17b-16e-instruct", messages=[{"role": "user", "content": [{"type": "text", "text": gp}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_b}"}}]}], temperature=0.1, max_tokens=800)
+                        rg = vr.choices[0].message.content.strip()
+                        if "```json" in rg:
+                            rg = rg.split("```json", 1)[1].split("```", 1)[0].strip()
+                        elif "```" in rg:
+                            rg = rg.split("```", 1)[1].split("```", 1)[0].strip()
+                        gj = json.loads(rg)
+                        f_adm = str(gj.get("adm_no", f"B-{idx_f+1}"))
+                        f_nam = str(gj.get("student_name", bfile.name))
+                        sc_v = min(float(max_sc_in), max(0.0, float(gj.get("score", 0))))
+                        pct_v = (sc_v / float(max_sc_in)) * 100.0
+                        grd_v = calc_grade_rubric(pct_v, cur_choice + " " + sel_class)
+                        upsert_exam_mark(st.session_state.s_school_code, sel_year, sel_term, sel_class, f_adm, f_nam, st_subj, pct_v, 100.0, gj.get("feedback", ""), st.session_state.s_full_name)
+                        batch_summary.append({"Namba": idx_f + 1, "Adm No": f_adm, "Jina la Mwanafunzi": f_nam, "Somo": st_subj, "Alama (%)": round(pct_v, 1), "Grade / Rubric": grd_v})
+                    except Exception:
+                        batch_summary.append({"Namba": idx_f + 1, "Adm No": "-", "Jina la Mwanafunzi": bfile.name, "Somo": st_subj, "Alama (%)": 0.0, "Grade / Rubric": "Imeshindwa kusoma"})
+                    prog.progress((idx_f + 1) / len(batch_files))
+                add_teacher_work_log(st.session_state.s_school_code, st.session_state.s_full_name, st.session_state.s_role, sel_class, "Batch Exam Marking", f"Alisahihisha karatasi {len(batch_files)} za {st_subj}")
+                st.success(f"🎉 Karatasi zote **{len(batch_files)}** za **{st_subj}** zimesahihishwa na kuhifadhiwa!")
+                st.dataframe(pd.DataFrame(batch_summary), use_container_width=True)
 
-                v_prompt = f"You are an Educational Media Specialist for {country} ({edu_level}), assisting {st.session_state.full_name} ({teacher_role}). Topic: {vid_topic}. Language: {pref_lang}. Give 3 short, practical bullet points on how the teacher should pause and explain key concepts while showing these videos in class. Write in {pref_lang}."
-                vr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": v_prompt}], temperature=0.2, max_tokens=900)
-                st.session_state.vid_guide_out = vr.choices[0].message.content
+    else:
+        d1, d2, d3 = st.columns(3)
+        with d1:
+            d_adm = st.text_input("🆔 Adm No:")
+        with d2:
+            d_nam = st.text_input("👤 Jina la Mwanafunzi:")
+        with d3:
+            d_sc = st.number_input("🔢 Alama Aliyopata:", min_value=0.0, max_value=float(max_sc_in), value=70.0, step=1.0)
+        d_fb = st.text_input("💬 Maoni ya Mwalimu (Optional):")
+        if st.button("💾 Hifadhi Alama Kwenye Broadsheet", use_container_width=True):
+            if d_adm.strip() and d_nam.strip() and st_subj.strip():
+                pct_val = (float(d_sc) / float(max_sc_in)) * 100.0
+                upsert_exam_mark(st.session_state.s_school_code, sel_year, sel_term, sel_class, d_adm, d_nam, st_subj, pct_val, 100.0, d_fb or "Entered by Teacher", st.session_state.s_full_name)
+                st.success(f"✅ Alama ya {d_nam} ({st_subj}: {pct_val:.1f}%) imehifadhiwa!")
+            else:
+                st.warning("⚠️ Tafadhali jaza Adm No, Jina la Mwanafunzi, na Somo.")
+with tab2:
+    st.subheader(f"🏆 Matokeo Kamili ya Darasa — {sel_class} ({sel_term} {sel_year})")
+    st.caption("Kila somo linaonyesha alama ya mwanafunzi; somo ambalo hakufanya limeachwa wazi (Blank). Wanafunzi wamepangwa kuanzia Namba 1 hadi wa mwisho.")
 
-    if st.session_state.get("found_yt_videos"):
-        for v_title, v_link in st.session_state.found_yt_videos:
-            st.markdown(f"**🎥 {v_title}**")
-            st.video(v_link)
-    elif st.session_state.get("active_vid_topic"):
-        import urllib.parse
-        yt_domain = "www." + "youtube.com"
-        q_fb = f"{st.session_state.active_vid_topic} {edu_level} lesson"
-        yt_direct = urllib.parse.urlunparse(("https", yt_domain, "/results", "", urllib.parse.urlencode({"search_query": q_fb}), ""))
-        st.link_button(f"📺 Fungua Video za '{st.session_state.active_vid_topic}' Moja Kwa Moja Kwenye YouTube", yt_direct, use_container_width=True)
+    all_marks = get_exam_marks(st.session_state.s_school_code)
+    cls_marks = [m for m in all_marks if m[1] == sel_year and m[2] == sel_term and m[3] == sel_class]
 
-    if "vid_guide_out" in st.session_state:
+    if cls_marks:
+        subjects_list = sorted(list({m[6].strip().title() for m in cls_marks}))
+        students_map = {}
+        for m in cls_marks:
+            adm = m[4].strip()
+            if adm not in students_map:
+                students_map[adm] = {"Adm No": adm, "Jina la Mwanafunzi": m[5].strip(), "scores": {}}
+            students_map[adm]["scores"][m[6].strip().title()] = round(float(m[7]), 1)
+
+        broadsheet_rows = []
+        for adm, info in students_map.items():
+            row_dict = {"Adm No": info["Adm No"], "Jina la Mwanafunzi": info["Jina la Mwanafunzi"]}
+            done_scores = []
+            for sb in subjects_list:
+                if sb in info["scores"]:
+                    row_dict[sb] = info["scores"][sb]
+                    done_scores.append(info["scores"][sb])
+                else:
+                    row_dict[sb] = ""
+            tot_m = round(sum(done_scores), 1)
+            mean_m = round(tot_m / len(done_scores), 1) if done_scores else 0.0
+            row_dict["Masomo Aliyofanya"] = len(done_scores)
+            row_dict["Total Marks"] = tot_m
+            row_dict["Mean (%)"] = mean_m
+            row_dict["Grade / CBC Rubric"] = calc_grade_rubric(mean_m, cur_choice + " " + sel_class)
+            broadsheet_rows.append(row_dict)
+
+        broadsheet_rows.sort(key=lambda x: (x["Total Marks"], x["Mean (%)"]), reverse=True)
+        final_ranked = []
+        for pos_idx, r in enumerate(broadsheet_rows, 1):
+            ordered_r = {"Namba (Pos)": pos_idx}
+            ordered_r.update(r)
+            final_ranked.append(ordered_r)
+
+        bs_df = pd.DataFrame(final_ranked)
+        st.dataframe(bs_df, use_container_width=True)
+        st.download_button(f"📥 Pakua Broadsheet ya {sel_class} ({sel_term} {sel_year}) Kama Excel (.CSV)", data=bs_df.to_csv(index=False).encode("utf-8"), file_name=f"{st.session_state.s_school_name.replace(' ','_')}_{sel_class.split(' ')[0]}_Broadsheet.csv", mime="text/csv", use_container_width=True)
+
         st.markdown("---")
-        st.markdown(st.session_state.vid_guide_out)
-with tab5:
-    st.subheader("🚀 Jifunze Ujuzi Mpya (Teacher Professional Upskilling)")
-    st.caption("Chagua au andika ujuzi wowote mpya unaotaka kujifunza ili uwe mwalimu bora zaidi.")
-    skill_goal = st.text_input("💡 Ujuzi Unaoitaji Kujifunza (mfano: Digital Classroom Tools, CBC Assessment, Academic Research, School Leadership, Python/AI):")
-    if st.button("🎓 Anza Mafunzo ya Ujuzi Huu Hatua Kwa Hatua", use_container_width=True) and skill_goal.strip():
-        sk_prompt = f"""
-        You are an Executive Teacher Trainer & Professional Development Mentor coaching {st.session_state.full_name} ({teacher_role}, {country}, {edu_level}).
-        Skill to Master: **{skill_goal}** | Language: **{pref_lang}**.
-        Provide a practical, step-by-step mastery guide:
-        1. Core concepts explained simply.
-        2. Practical classroom/school implementation steps.
-        3. A mini hands-on practice task the teacher can try today.
-        Write in {pref_lang}.
-        """
-        with st.spinner("🎓 AI inaandaa mafunzo yako binafsi..."):
-            sr = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "user", "content": sk_prompt}], temperature=0.25, max_tokens=2000)
-            st.session_state.skill_out = sr.choices[0].message.content
-            save_teacher_work(st.session_state.login_id, f"🚀 [SKILL] {skill_goal}", st.session_state.skill_out)
+        st.markdown(f"#### 📚 Mpangilio wa Masomo & Wastani wa Darasa — {sel_class} (Subject Mean & Ranking)")
+        subj_summary = []
+        for sb in subjects_list:
+            sb_scores = [float(m[7]) for m in cls_marks if m[6].strip().title() == sb]
+            sb_mean = round(sum(sb_scores) / len(sb_scores), 2) if sb_scores else 0.0
+            subj_summary.append({
+                "Somo (Subject)": sb,
+                "Waliofanya Mtihani": len(sb_scores),
+                "Jumla ya Alama": round(sum(sb_scores), 1),
+                "Wastani (Subject Mean %)": sb_mean,
+                "Subject Mean Grade": calc_grade_rubric(sb_mean, cur_choice + " " + sel_class)
+            })
+        subj_summary.sort(key=lambda x: x["Wastani (Subject Mean %)"], reverse=True)
+        ranked_subjs = []
+        for s_pos, s_item in enumerate(subj_summary, 1):
+            r_s = {"Namba": s_pos}
+            r_s.update(s_item)
+            ranked_subjs.append(r_s)
+        st.dataframe(pd.DataFrame(ranked_subjs), use_container_width=True)
+    else:
+        st.info(f"Bado hakuna alama zilizorekodiwa kwa **{sel_class} — {sel_term} {sel_year}**. Anza kusahihisha kwenye **Tab 1**.")
 
-    if "skill_out" in st.session_state:
-        st.markdown(st.session_state.skill_out)
+with tab3:
+    st.subheader(f"💵 Muundo wa Karo (Fee Structure), Malipo & Madeni ({st.session_state.s_school_name})")
+    st.caption("Weka muundo wa karo wa kila darasa na muhula, kisha ufuatilie nani amelipa yote, nani ana deni, na nani hajalipa kabisa kwa mpangilio wa madarasa.")
 
-with tab6:
-    st.subheader(f"🗂️ Kazi Zangu & Endelea Ulipoachia ({st.session_state.school_name})")
-    recs = get_records_of_work(st.session_state.login_id)
-    if recs:
-        st.markdown("#### 📊 Syllabus & Record of Work Tracker")
-        st.dataframe(pd.DataFrame(recs, columns=["Tarehe", "Somo", "Mada Iliyofundishwa", "Hali"]), use_container_width=True)
+    if st.session_state.get("s_is_principal") or "Bursar" in st.session_state.s_role or "Deputy" in st.session_state.s_role:
+        with st.expander("⚙️ Weka / Sasisha Muundo wa Karo (Set Fee Structure)", expanded=False):
+            fc1, fc2, fc3 = st.columns(3)
+            with fc1:
+                f_tuit = st.number_input("📚 Tuition Fee:", min_value=0.0, value=15000.0, step=500.0)
+            with fc2:
+                f_brd = st.number_input("🍽️ Boarding / Lunch Fee:", min_value=0.0, value=8000.0, step=500.0)
+            with fc3:
+                f_act = st.number_input("⚽ Activity, Lab & Exam Fee:", min_value=0.0, value=2500.0, step=500.0)
+            if st.button(f"💾 Hifadhi Fee Structure ya {sel_class} ({sel_term} {sel_year})", use_container_width=True):
+                save_fee_structure(st.session_state.s_school_code, sel_year, sel_term, sel_class, f_tuit, f_brd, f_act)
+                st.success(f"✅ Fee Structure ya {sel_class} ({sel_term} {sel_year}) imehifadhiwa!")
+                st.rerun()
+
+    fee_structs = get_fee_structures(st.session_state.s_school_code)
+    if fee_structs:
+        st.markdown("#### 📋 Muundo wa Karo Uliohifadhiwa (Fee Structure by Class & Term)")
+        fs_df = pd.DataFrame(fee_structs, columns=["ID", "Mwaka", "Muhula", "Darasa", "Tuition", "Boarding/Lunch", "Activity/Exam", "Jumla ya Karo"])
+        st.dataframe(fs_df, use_container_width=True)
 
     st.markdown("---")
-    saved_items = get_teacher_work(st.session_state.login_id)
-    if not saved_items:
-        st.info("Bado hujahifadhi kazi yoyote.")
-    else:
-        for wid, wtitle, wbody in saved_items:
-            with st.expander(f"📄 {wtitle} (#{wid})"):
-                st.markdown(wbody)
-                b_res, b_del = st.columns(2)
-                with b_res:
-                    if st.button("▶️ Endelea Kutoka Ulipoachia (Resume)", key=f"res_w_{wid}", use_container_width=True):
-                        if "LESSON" in wtitle or "NEXT LESSON" in wtitle:
-                            st.session_state.lesson_out = wbody
-                        else:
-                            st.session_state.active_duty_doc = wbody
-                        st.success("✅ Kazi imepakiwa! Fungua Tab 1 au Tab 3 kuendelea pale ulipoachia.")
-                with b_del:
-                    if st.button("🗑️ Futa Kazi Hii", key=f"del_w_{wid}", use_container_width=True):
-                        delete_teacher_work(wid, st.session_state.login_id)
-                        st.rerun()
-      
-  
+    st.markdown(f"#### 💳 Rekodi Malipo ya Karo ya Mwanafunzi ({sel_class} — {sel_term} {sel_year})")
+    matched_fs = [x for x in fee_structs if x[1] == sel_year and x[2] == sel_term and x[3] == sel_class]
+    default_req_fee = float(matched_fs[0][7]) if matched_fs else 25000.0
+
+    sf1, sf2, sf3, sf4 = st.columns(4)
+    with sf1:
+        f_adm = st.text_input("🆔 Adm No:", key="f_adm")
+    with sf2:
+        f_sname = st.text_input("👤 Jina la Mwanafunzi:", key="f_snm")
+    with sf3:
+        f_req = st.number_input("💵 Karo Inayotakiwa (Total Fee):", min_value=0.0, value=default_req_fee, step=500.0)
+    with sf4:
+        f_paid = st.number_input("✅ Kiasi Alicholipa Sasa:", min_value=0.0, value=0.0, step=500.0)
+    f_mode = st.selectbox("🏦 Njia ya Malipo:", ["Bank Deposit / Paybill", "M-Pesa", "Bursary / NG-CDF / County Scholarship", "Cash / Cheque"])
+
+    if st.button("💾 Hifadhi Malipo ya Karo", use_container_width=True):
+        if f_adm.strip() and f_sname.strip():
+            record_student_fee(st.session_state.s_school_code, sel_year, sel_term, sel_class, f_adm, f_sname, f_req, f_paid, f_mode)
+            add_teacher_work_log(st.session_state.s_school_code, st.session_state.s_full_name, st.session_state.s_role, sel_class, "Fee Payment", f"Malipo ya karo kwa {f_sname} ({f_adm}): {f_paid:,.2f}")
+            st.success("✅ Malipo ya karo yamehifadhiwa!")
+            st.rerun()
+        else:
+            st.warning("⚠️ Weka Adm No na Jina la Mwanafunzi.")
+
+    all_fees = get_student_fees(st.session_state.s_school_code)
+    if all_fees:
+        st.markdown("---")
+        st.markdown("#### 📊 Ripoti ya Karo & Madeni (Imepangwa Kuanzia Darasa la Kwanza Hadi la Mwisho)")
+        fee_rows = []
+        for idx_f, r in enumerate(all_fees, 1):
+            tot_f, paid_f, bal_f = float(r[6]), float(r[7]), float(r[8])
+            status_f = "✅ Amelipa Yote (Cleared)" if bal_f <= 0 else ("❌ Hajalipa Kabisa (Unpaid)" if paid_f <= 0 else "⚠️ Ana Deni (Partial)")
+            fee_rows.append({
+                "Namba": idx_f,
+                "Mwaka": r[1],
+                "Muhula": r[2],
+                "Darasa": r[3],
+                "Adm No": r[4],
+                "Jina la Mwanafunzi": r[5],
+                "Karo Inayotakiwa": tot_f,
+                "Amelipa": paid_f,
+                "Deni Lililobaki": bal_f,
+                "Hali ya Malipo": status_f,
+                "Njia": r[9],
+                "Tarehe": r[10]
+            })
+        fdf = pd.DataFrame(fee_rows)
+
+        fm1, fm2, fm3, fm4 = st.columns(4)
+        fm1.metric("💵 Jumla ya Karo Zote", f"{fdf['Karo Inayotakiwa'].sum():,.2f}")
+        fm2.metric("✅ Karo Iliyolipwa", f"{fdf['Amelipa'].sum():,.2f}")
+        fm3.metric("⚠️ Jumla ya Madeni", f"{fdf['Deni Lililobaki'].sum():,.2f}")
+        fm4.metric("✅ Waliomaliza Karo", f"{len(fdf[fdf['Deni Lililobaki'] <= 0])} / {len(fdf)}")
+
+        st.dataframe(fdf, use_container_width=True)
+        st.download_button("📥 Pakua Ripoti Yote ya Karo Kama Excel (.CSV)", data=fdf.to_csv(index=False).encode("utf-8"), file_name=f"{st.session_state.s_school_name.replace(' ','_')}_Fees_Report.csv", mime="text/csv", use_container_width=True)
+with tab4:
+    st.subheader(f"👩‍🏫 Kumbukumbu za Kazi za Kila Mwalimu & Class Teacher ({st.session_state.s_school_name})")
+    st.caption("Kazi ya Mwalimu wa Somo, Mwalimu wa Darasa (Class Teacher), HOD, na Principal zinarekodiwa kiotomatiki ili Principal aone maendeleo ya kila darasa.")
+
+    w_c1, w_c2 = st.columns(2)
+    with w_c1:
+        w_act = st.selectbox("📌 Aina ya Kazi / Ripoti:", [
+            "Class Teacher Attendance & Roll Call (Mahudhurio ya Darasa)",
+            "Lesson Taught / Syllabus Coverage (Kufundisha & Silabasi)",
+            "Student Discipline & Guidance (Nidhamu & Ushauri)",
+            "CBC Practical / Project Assessment (Tathmini ya Vitendo)",
+            "Departmental / Principal Administrative Note"
+        ])
+    with w_c2:
+        w_cls_in = st.text_input("🎓 Darasa Husika:", value=sel_class)
+    w_det_in = st.text_area("📝 Maelezo ya Kazi Iliyofanyika:", height=80)
+
+    if st.button("💾 Hifadhi Ripoti ya Kazi Yako", use_container_width=True) and w_det_in.strip():
+        add_teacher_work_log(st.session_state.s_school_code, st.session_state.s_full_name, st.session_state.s_role, w_cls_in, w_act, w_det_in)
+        st.success("✅ Ripoti ya kazi yako imehifadhiwa na kuonekana kwa Principal!")
+        st.rerun()
+
+    w_logs = get_teacher_work_logs(st.session_state.s_school_code)
+    if w_logs:
+        wdf = pd.DataFrame(w_logs, columns=["ID", "Tarehe", "Saa", "Jina la Mwalimu", "Wadhifa", "Darasa", "Aina ya Kazi", "Maelezo"])
+        st.dataframe(wdf, use_container_width=True)
+        st.download_button("📥 Pakua Kazi za Walimu Kama Excel (.CSV)", data=wdf.to_csv(index=False).encode("utf-8"), file_name=f"{st.session_state.s_school_name.replace(' ','_')}_Teachers_Work_Log.csv", mime="text/csv", use_container_width=True)
+
+with tab5:
+    st.subheader(f"🚪 Daftari la Wageni Shuleni ({st.session_state.s_school_name})")
+    vc1, vc2, vc3, vc4 = st.columns(4)
+    with vc1:
+        v_nm = st.text_input("👤 Jina la Mgeni:")
+    with vc2:
+        v_id = st.text_input("🆔 ID No / Simu:")
+    with vc3:
+        v_prp = st.text_input("📋 Sababu ya Kuja:")
+    with vc4:
+        v_hst = st.text_input("🏫 Anayemwona (Principal / Class Teacher):")
+
+    if st.button("✅ Sajili Mgeni Anapoingia Shuleni", use_container_width=True) and v_nm.strip() and v_prp.strip():
+        add_school_visitor(st.session_state.s_school_code, v_nm, v_id, v_prp, v_hst)
+        st.success(f"✅ Mgeni {v_nm} amesajiliwa!")
+        st.rerun()
+
+    s_vis = get_school_visitors(st.session_state.s_school_code)
+    if s_vis:
+        vdf = pd.DataFrame(s_vis, columns=["ID", "Tarehe", "Saa Kuingia", "Saa Kutoka", "Jina la Mgeni", "ID/Simu", "Sababu", "Alipokwenda"])
+        st.dataframe(vdf, use_container_width=True)
+        in_vis = [x for x in s_vis if x[3] == "Ndani ya Shule"]
+        if in_vis:
+            s_out = st.selectbox("🚶 Mgeni Anayetoka Shuleni Sasa:", [f"#{x[0]} | {x[4]} (Aliingia {x[2]})" for x in in_vis])
+            if st.button("🕒 Thibitisha Saa ya Kutoka (Time Out)", use_container_width=True):
+                signout_school_visitor(int(s_out.split("|")[0].replace("#", "").strip()), st.session_state.s_school_code)
+                st.rerun()
+
+with tab6:
+    st.subheader(f"🏛️ Kituo Kikuu cha Rekodi Zote za Shule ({st.session_state.s_school_name})")
+    st.caption("Hifadhi kitu chochote kinachohusu shule (Vitabu, Maabara, Basi la Shule, Chakula/Bohari, Mali za Shule, Matukio) na utafute kwa AI wakati wowote.")
+
+    ac1, ac2, ac3 = st.columns(3)
+    with ac1:
+        a_cat = st.selectbox("📂 Kitengo cha Rekodi:", [
+            "Vitabu & Maabara (Library & Lab Equipment)",
+            "Chakula & Bohari ya Shule (Kitchen & Store)",
+            "Usafiri & Basi la Shule (School Transport)",
+            "Majengo & Mali za Shule (School Assets & Maintenance)",
+            "Matukio & Utawala (Principal Administration)",
+            "Nyingineyo (Other School Record)"
+        ])
+    with ac2:
+        a_sub = st.text_input("🏷️ Jina la Kifaa / Tukio / Mhusika:")
+    with ac3:
+        a_qty = st.text_input("🔢 Idadi / Kiasi / Gharama:")
+    a_det = st.text_area("📝 Maelezo Kamili ya Rekodi:", height=80)
+
+    if st.button("💾 Hifadhi Kwenye Kumbukumbu Kuu ya Shule", use_container_width=True) and a_sub.strip() and a_det.strip():
+        add_school_archive(st.session_state.s_school_code, st.session_state.s_school_name, a_cat, a_sub, a_det, a_qty or "-", st.session_state.s_full_name)
+        st.success("✅ Rekodi imehifadhiwa kwenye kumbukumbu kuu ya shule!")
+        st.rerun()
+
+    arch_recs = get_school_archive(st.session_state.s_school_code)
+    if arch_recs:
+        adf = pd.DataFrame(arch_recs, columns=["ID", "Jina la Shule", "Tarehe", "Saa", "Kitengo", "Kifaa / Tukio", "Maelezo Kamili", "Idadi / Kiasi", "Aliyerekodi"])
+        q_arch = st.text_input("🔍 Uliza AI Ikutafutie Kitu Chochote Kwenye Rekodi za Shule:")
+        if q_arch.strip():
+            toks = [t.lower() for t in q_arch.strip().split() if len(t) > 1]
+            adf = adf[adf.apply(lambda r: any(tk in str(r.values).lower() for tk in toks), axis=1)]
+        st.dataframe(adf, use_container_width=True)
+        st.download_button("📥 Pakua Rekodi Zote za Shule Kama Excel (.CSV)", data=adf.to_csv(index=False).encode("utf-8"), file_name=f"{st.session_state.s_school_name.replace(' ','_')}_Master_Archive.csv", mime="text/csv", use_container_width=True)
+
+with tab7:
+    st.subheader(f"🤖 Msaidizi wa Mwalimu & Mtaala ({cur_choice})")
+    if "tch_chat" not in st.session_state:
+        st.session_state.tch_chat = []
+    q_tch = st.chat_input("Uliza AI kuandaa Lesson Plan (CBC/8-4-4), mtihani, marking scheme, au uchambuzi wa matokeo...")
+    if q_tch:
+        st.session_state.tch_chat.append({"role": "user", "content": q_tch})
+        sys_p = f"You are an expert Curriculum & Pedagogical AI supporting {st.session_state.s_full_name} ({st.session_state.s_role}) at {st.session_state.s_school_name} under {cur_choice} ({sel_class}). Provide practical, accurate lesson plans, CBC rubrics, exam questions, and marking schemes."
+        res_t = client.chat.completions.create(model="openai/gpt-oss-120b", messages=[{"role": "system", "content": sys_p}] + st.session_state.tch_chat[-10:], temperature=0.3, max_tokens=1600)
+        st.session_state.tch_chat.append({"role": "assistant", "content": res_t.choices[0].message.content})
+    for m in st.session_state.tch_chat:
+        with st.chat_message(m["role"], avatar="👩‍🏫" if m["role"] == "user" else "🏫"):
+            st.markdown(m["content"])
+            
+            
+            
+                            
+                
+    
+                  
