@@ -539,6 +539,11 @@ with tab5:
             mean_pct = round(d["total_pct"] / d["count"], 1)
             ranked_list.append((s_nm, d["count"], round(d["total_raw"], 1), mean_pct))
         ranked_list.sort(key=lambda x: x[3], reverse=True)
+        rep_mode = st.radio("Chagua Unachotaka:", [
+            "🏆 Result Slip / Broadsheet (Nafasi ya 1 Mpaka ya Mwisho)",
+            "📋 Report Card ya Mwanafunzi Mmoja (Pamoja na Majina ya Subject Teachers)"
+        ], horizontal=True)
+
         if rep_mode == "🏆 Result Slip / Broadsheet (Nafasi ya 1 Mpaka ya Mwisho)":
             st.markdown(f"#### 🏆 Class Result Slip / Broadsheet — {class_grade} ({term})")
 
