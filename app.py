@@ -5,9 +5,7 @@ from groq import Groq
 from ddgs import DDGS
 from io import BytesIO
 from docx import Document
-import urllib.parse
 import hashlib
-import base64
 import re
 
 try:
@@ -94,6 +92,7 @@ def init_db():
                         id SERIAL PRIMARY KEY,
                         school_code TEXT NOT NULL,
                         teacher_email TEXT NOT NULL,
+                        teacher_name TEXT,
                         student_name TEXT NOT NULL,
                         class_grade TEXT NOT NULL,
                         subject TEXT NOT NULL,
@@ -104,6 +103,7 @@ def init_db():
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     );
                 """)
+                cur.execute("ALTER TABLE student_marks ADD COLUMN IF NOT EXISTS teacher_name TEXT;")
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS school_students (
                         id SERIAL PRIMARY KEY,
@@ -130,6 +130,17 @@ def init_db():
                         recorded_by TEXT NOT NULL
                     );
                 """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS school_inventory (
+                        id SERIAL PRIMARY KEY,
+                        school_code TEXT NOT NULL,
+                        item_name TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        recorded_by TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    );
+                """)
             conn.commit()
         except Exception:
             pass
@@ -141,16 +152,16 @@ init_db()
 def hash_pw(pw):
     return hashlib.sha256(pw.encode()).hexdigest()
 
-def save_student_mark(school_code, teacher_email, student_name, class_grade, subject, term, score, max_score, weak_topic=""):
+def save_student_mark(school_code, teacher_email, teacher_name, student_name, class_grade, subject, term, score, max_score, weak_topic=""):
     conn = get_db()
     if conn:
         try:
             with conn.cursor() as cur:
                 cur.execute(
                     """INSERT INTO student_marks
-                       (school_code, teacher_email, student_name, class_grade, subject, term, score, max_score, weak_topic)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                    (school_code, teacher_email, student_name.strip(), class_grade, subject.strip(), term, float(score), float(max_score), weak_topic.strip())
+                       (school_code, teacher_email, teacher_name, student_name, class_grade, subject, term, score, max_score, weak_topic)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (school_code, teacher_email, teacher_name.strip(), student_name.strip(), class_grade, subject.strip(), term, float(score), float(max_score), weak_topic.strip())
                 )
             conn.commit()
         except Exception:
@@ -165,12 +176,12 @@ def fetch_school_marks(school_code, class_grade=None):
             with conn.cursor() as cur:
                 if class_grade and class_grade != "All Classes":
                     cur.execute(
-                        "SELECT id, student_name, class_grade, subject, term, score, max_score, weak_topic, created_at FROM student_marks WHERE school_code = %s AND class_grade = %s ORDER BY id DESC",
+                        "SELECT id, student_name, class_grade, subject, term, score, max_score, weak_topic, COALESCE(teacher_name, teacher_email), created_at FROM student_marks WHERE school_code = %s AND class_grade = %s ORDER BY id DESC",
                         (school_code, class_grade)
                     )
                 else:
                     cur.execute(
-                        "SELECT id, student_name, class_grade, subject, term, score, max_score, weak_topic, created_at FROM student_marks WHERE school_code = %s ORDER BY id DESC",
+                        "SELECT id, student_name, class_grade, subject, term, score, max_score, weak_topic, COALESCE(teacher_name, teacher_email), created_at FROM student_marks WHERE school_code = %s ORDER BY id DESC",
                         (school_code,)
                     )
                 rows = cur.fetchall()
@@ -193,17 +204,16 @@ def live_web_search(query, country_name=""):
 
 def generate_teacher_ai(user_prompt, role_desc="Master Teacher", country_ctx="Kenya", curr_ctx="CBC / 8-4-4", level_ctx="Secondary"):
     sources = live_web_search(user_prompt[:85], country_ctx)
-    full_prompt = f"""Role: {role_desc} at AI Brain Teachers.
-Country: {country_ctx} | Curriculum: {curr_ctx} | Class/Level: {level_ctx}
-Web Context: {sources}
-
-Teacher's Request:
-{user_prompt}
-
-STRICT INSTRUCTIONS:
-1. STRICT LANGUAGE MATCH: Reply 100% in the EXACT language used by the teacher (English, Kiswahili, French, etc.). If Kiswahili, use standard academic Kiswahili (KICD/TUKI).
-2. COMPLETE & READY TO USE: Never use placeholders. Write out full tables, full exam questions with mark allocations e.g. (2 marks) and Marking Schemes, or full step-by-step virtual lab guides.
-3. Format cleanly with markdown headings and structured tables."""
+    full_prompt = (
+        f"Role: {role_desc} at AI Brain Teachers.\n"
+        f"Country: {country_ctx} | Curriculum: {curr_ctx} | Class/Level: {level_ctx}\n"
+        f"Web Context: {sources}\n\n"
+        f"Teacher's Request:\n{user_prompt}\n\n"
+        "STRICT INSTRUCTIONS:\n"
+        "1. STRICT LANGUAGE MATCH: Reply 100% in the EXACT language used by the teacher (English, Kiswahili, French, etc.).\n"
+        "2. COMPLETE & ACCURATE: Use only verified data provided in the prompt. Never invent teacher names, student names, or scores.\n"
+        "3. Format cleanly with markdown headings and structured tables."
+    )
 
     if gemini_client:
         candidate_models = ["gemini-3.8-flash", "gemini-3.8-pro", "gemini-3.5-flash", "gemini-3.0-flash", "gemini-flash-latest"]
@@ -232,43 +242,9 @@ STRICT INSTRUCTIONS:
 def grade_paper_image_with_gemini(img_bytes, mime_type, grading_prompt):
     if gemini_client:
         for model_id in ["gemini-3.8-flash", "gemini-3.8-pro", "gemini-3.5-flash", "gemini-flash-latest"]:
-            try:
-                resp = gemini_client.models.generate_content(
-                    model=model_id,
-                    contents=[
-                        types.Part.from_bytes(data=img_bytes, mime_type=mime_type),
-                        grading_prompt
-                    ]
-                )
-                if resp and resp.text:
-                    return resp.text
-            except Exception:
-                continue
-    return "⚠️ Hitilafu: Hakikisha GEMINI_API_KEY mpya ipo kwenye Streamlit Secrets za app hii."
-def fetch_youtube_virtual_labs(topic, max_vids=2):
-    videos = []
-    try:
-        with DDGS() as ddgs:
-            res = list(ddgs.videos(f"{topic} science practical lab experiment simulation", max_results=max_vids))
-        for v in res:
-            url = v.get("content") or v.get("embed_url") or ""
-            if "youtube.com" in url or "youtu.be" in url:
-                videos.append((v.get("title", topic), url))
-    except Exception:
-        pass
-    return videos
-
-def fetch_topic_diagrams(topic, max_imgs=3):
-    clean_t = re.sub(r'\b(make\s*a|write\s*a|create\s*a|project|practical|paper\s*\d+|kcse|cbc|notes|exam|past\s*papers?|form\s*\d+|grade\s*\d+)\b', '', topic, flags=re.IGNORECASE).strip()
-    if not clean_t:
-        clean_t = topic
-    try:
-        with DDGS() as ddgs:
-            return list(ddgs.images(f"{clean_t} diagram apparatus anatomy structure wikimedia", region="wt-wt", safesearch="strict", max_results=max_imgs))
-    except Exception:
-        return []
 if "teacher" not in st.session_state:
     st.session_state.teacher = None
+
 if st.session_state.teacher is None:
     st.title("🏫 AI Brain Teachers")
     st.subheader("Mfumo wa Kidijitali wa Walimu & Shule — Ingia au Sajili Shule")
@@ -336,7 +312,11 @@ with st.sidebar:
     st.write(f"👤 **{teacher['name']}** ({teacher['role']})")
     st.divider()
     country = st.selectbox("🌍 Nchi / Mtaala:", ["Kenya (CBC / 8-4-4 KNEC)", "Tanzania (TIE / NECTA)", "Uganda (NCDC / UNEB)", "Rwanda (REB / NESA)", "Nigeria (NERDC / WAEC)", "Cambridge / International"])
-    class_grade = st.selectbox("📚 Darasa / Ngazi:", ["Primary (Grade 1–6)", "Junior School (Grade 7–9)", "Senior School (Grade 10–12)", "Secondary (Form 1–4)", "College / University"])
+    class_grade = st.selectbox("📚 Darasa / Ngazi:", [
+        "Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5", "Grade 6",
+        "Grade 7", "Grade 8", "Grade 9", "Grade 10", "Grade 11", "Grade 12",
+        "Form 1", "Form 2", "Form 3", "Form 4", "College / University"
+    ])
     term = st.selectbox("🗓️ Muhula (Term):", ["Term 1", "Term 2", "Term 3"])
     st.divider()
     if st.button("🚪 Logout", use_container_width=True):
@@ -351,13 +331,12 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "📝 2. Digital Teaching Materials",
     "🔬 3. Virtual Lab & Digital Library",
     "📊 4. Performance & Weakness Analysis",
-    "📄 5. Student Progress Reports",
-    "🏫 6. School Records & Management Vault"
+    "📄 5. Report Cards & Result Slip",
+    "🏫 6. School Records & Inventory"
 ])
 
 with tab1:
     st.subheader("📸 Automatic Grading Assistance (Kamera & Kupakia Karatasi)")
-    st.caption("Piga picha daftari au karatasi ya mtihani iliyoandikwa kwa mkono—Google Gemini Vision itasoma, itasahihisha, na kuhifadhi alama.")
     c1, c2, c3 = st.columns(3)
     st_name = c1.text_input("Jina la Mwanafunzi:", key="am_name")
     st_subj = c2.text_input("Somo:", key="am_subj")
@@ -391,11 +370,10 @@ with tab1:
                     weak_t = m_weak.group(1).strip() if m_weak else "General Revision"
 
                     if m_score:
-                        save_student_mark(teacher["code"], teacher["email"], st_name, class_grade, st_subj, term, awarded, max_mk, weak_t)
-                        st.success(f"✅ Alama zimehifadhiwa kwenye database: **{st_name}** amepata **{awarded}/{max_mk}** (Udhaifu: *{weak_t}*).")
-
+                        save_student_mark(teacher["code"], teacher["email"], teacher["name"], st_name, class_grade, st_subj, term, awarded, max_mk, weak_t)
+                        st.success(f"✅ Alama zimehifadhiwa: **{st_name}** amepata **{awarded}/{max_mk}** (Mwalimu: *{teacher['name']}* | Udhaifu: *{weak_t}*).")
 with tab2:
-    st.subheader("📝 Digital Teaching Materials (Kukabiliana na Uhaba wa Vifaa vya Kufundishia)")
+    st.subheader("📝 Digital Teaching Materials")
     mat_type = st.selectbox("Chagua Nyenzo ya Kufundishia:", [
         "Scheme of Work (Mpango wa Kazi wa Muhula)",
         "Lesson Plan (Mpango wa Somo wa Dakika 40)",
@@ -410,23 +388,23 @@ with tab2:
                 st.markdown(out_mat)
                 st.download_button("📥 Pakua (.txt)", data=out_mat, file_name="Teaching_Material.txt")
                 st.download_button(
-                    "📄 Pakua Kama Word (.docx) Tayari Ku-Print",
+                    "📄 Pakua Kama Word (.docx)",
                     data=make_docx_bytes(f"{mat_type}: {mat_topic}", out_mat),
                     file_name="Teaching_Material.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 )
         else:
             st.warning("Andika somo na mada kwanza.")
+
 with tab3:
     st.subheader("🔬 Virtual Science Learning & AI Digital Library")
-    st.caption("Suluhisho kwa shule zenye uhaba wa vitabu, maabara, na vifaa vya ICT — pata notes, michoro, na majaribio ya maabara kwa video.")
     v_topic = st.text_input("Andika Mada au Jaribio la Maabara:", key="t3_in")
     if st.button("🧪 Fungua Virtual Lab, Michoro & Notes", use_container_width=True):
         if v_topic.strip():
             with st.spinner("Inaandaa Virtual Lab, michoro, na video za majaribio..."):
                 lab_prompt = (
                     f"Create a complete Virtual Science / Digital Library lesson on: {v_topic}. "
-                    "Include: 1. Detailed Textbook Notes. 2. Virtual Lab Simulation Guide (Apparatus, Step-by-step Procedure, Expected Observations, Safety Precautions, and Conclusion for schools without physical labs). "
+                    "Include: 1. Detailed Textbook Notes. 2. Virtual Lab Simulation Guide (Apparatus, Step-by-step Procedure, Expected Observations, Safety Precautions, and Conclusion). "
                     "3. Classroom Discussion Questions."
                 )
                 lab_out = generate_teacher_ai(lab_prompt, "Virtual Science Lab & Digital Library Specialist", country, country, class_grade)
@@ -465,72 +443,146 @@ with tab4:
             m_mx = mc5.number_input("Alama za Juu:", min_value=1.0, max_value=100.0, value=100.0)
             if st.form_submit_button("💾 Hifadhi Alama"):
                 if m_st.strip() and m_sub.strip():
-                    save_student_mark(teacher["code"], teacher["email"], m_st, class_grade, m_sub, term, m_sc, m_mx, m_wk)
-                    st.success(f"Alama za {m_st} zimehifadhiwa!")
+                    save_student_mark(teacher["code"], teacher["email"], teacher["name"], m_st, class_grade, m_sub, term, m_sc, m_mx, m_wk)
+                    st.success(f"Alama za {m_st} zimehifadhiwa chini ya mwalimu {teacher['name']}!")
                     st.rerun()
 
     rows = fetch_school_marks(teacher["code"], class_grade)
     if rows:
         st.markdown(f"#### 📋 Kumbukumbu za Matokeo — {class_grade} ({len(rows)} rekodi)")
         summary_lines = []
-        for r_id, s_nm, c_gr, sub, trm, sc, mx, wk, dt in rows:
+        for r_id, s_nm, c_gr, sub, trm, sc, mx, wk, t_nm, dt in rows:
             pct = round((float(sc) / float(mx)) * 100, 1)
-            line = f"- {s_nm} | {sub} ({trm}): {sc}/{mx} ({pct}%) | Udhaifu: {wk}"
+            line = f"- {s_nm} | {sub} ({trm}): {sc}/{mx} ({pct}%) | Mwalimu: {t_nm} | Udhaifu: {wk}"
             st.write(line)
             summary_lines.append(line)
 
-        if st.button("🧠 AI Chambu Matokeo, Tambua Udhaifu & Tabiri Mwelekeo (Performance Prediction)", use_container_width=True):
-            with st.spinner("AI inachambua takwimu za wanafunzi na kubaini maeneo yanayohitaji msaada..."):
+        if st.button("🧠 AI Chambu Matokeo, Tambua Udhaifu & Tabiri Mwelekeo", use_container_width=True):
+            with st.spinner("AI inachambua takwimu za wanafunzi..."):
                 an_prompt = (
-                    f"Analyze the following real student assessment records for {teacher['school']} ({country}, {class_grade}):\n"
+                    f"Analyze the following verified student assessment records for {teacher['school']} ({country}, {class_grade}):\n"
                     + "\n".join(summary_lines[:40]) +
-                    "\n\nProvide a rigorous, data-grounded academic analysis:\n"
-                    "1. Overall Class Mean & Subject Performance Breakdown.\n"
-                    "2. Weakness Detection: Specific subjects and topics where students are underperforming.\n"
-                    "3. Careful Performance Prediction & Early Warning: Identify students at risk of falling behind based strictly on current scores (include a clear caveat that predictions are early indicators to guide timely intervention).\n"
-                    "4. Actionable School & Classroom Improvement Plan."
+                    "\n\nProvide:\n1. Overall Class Mean & Subject Performance.\n"
+                    "2. Weakness Detection: Specific subjects and topics where students underperformed.\n"
+                    "3. Performance Prediction & Early Warning (include a clear caveat that predictions are early indicators to guide intervention).\n"
+                    "4. Actionable Improvement Plan."
                 )
-                an_out = generate_teacher_ai(an_prompt, "Educational Data Analyst & Academic Director", country, country, class_grade)
+                an_out = generate_teacher_ai(an_prompt, "Educational Data Analyst", country, country, class_grade)
                 st.markdown(an_out)
-                st.download_button("📄 Pakua Uchambuzi wa Shule (.docx)", data=make_docx_bytes(f"Performance Analysis - {class_grade}", an_out), file_name="School_Performance_Analysis.docx")
+                st.download_button("📄 Pakua Uchambuzi (.docx)", data=make_docx_bytes(f"Performance Analysis - {class_grade}", an_out), file_name="Performance_Analysis.docx")
     else:
-        st.info("Bado hakuna alama zilizohifadhiwa kwa darasa hili. Tumia Tab ya 1 (Auto-Mark) au fomu hapo juu kuweka alama.")
-
+        st.info("Bado hakuna alama zilizohifadhiwa kwa darasa hili.")
 with tab5:
-    st.subheader("📄 Student Progress Reports (Ripoti za Kitaaluma za Mwanafunzi)")
+    st.subheader("📄 Official Student Report Cards & Class Result Slip (Position 1 → Last)")
     all_rows = fetch_school_marks(teacher["code"], class_grade)
-    if all_rows:
-        students = sorted(list(set([r[1] for r in all_rows])))
-        sel_student = st.selectbox("Chagua Mwanafunzi wa Kutengenezea Ripoti:", students)
-        if st.button("📝 Tengeneza Ripoti Kamili ya Maendeleo (Progress Report)", use_container_width=True):
-            st_records = [r for r in all_rows if r[1] == sel_student]
-            rec_text = "\n".join([f"- {r[3]} ({r[4]}): {r[5]}/{r[6]} ({round((float(r[5])/float(r[6]))*100,1)}%) | Weak Area: {r[7]}" for r in st_records])
-            with st.spinner(f"Inaandaa ripoti ya kitaaluma ya {sel_student}..."):
-                rep_prompt = (
-                    f"Generate an official Student Academic Progress Report for {sel_student} at {teacher['school']} ({country}, {class_grade}, {term}).\n"
-                    f"Verified Assessment Data:\n{rec_text}\n\n"
-                    "Include: 1. Subject-by-subject Performance Table with Grades. 2. Strengths & Specific Areas Needing Improvement. "
-                    "3. Constructive Class Teacher & Principal Remarks. 4. Practical Advice for Parents/Guardians."
-                )
-                rep_out = generate_teacher_ai(rep_prompt, "Class Teacher & Academic Dean", country, country, class_grade)
-                st.markdown(rep_out)
-                st.download_button(
-                    f"📄 Pakua Report Card ya {sel_student} (.docx)",
-                    data=make_docx_bytes(f"Progress Report: {sel_student}", rep_out),
-                    file_name=f"{sel_student.replace(' ', '_')}_Report.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                )
-    else:
-        st.info("Weka alama za wanafunzi kwenye Tab ya 1 au Tab ya 4 kwanza ili kutengeneza Progress Reports.")
-with tab6:
-    st.subheader("🏫 Unified School Information & Records Management System")
-    st.caption("Mfumo mmoja salama wa kuhifadhi rekodi za wanafunzi, mahudhurio (attendance), ada (fees), na walimu kwa udhibiti wa ruhusa.")
 
-    m_sec1, m_sec2, m_sec3, m_sec4 = st.tabs([
-        "👨‍🎓 Sajili & Tafuta Mwanafunzi",
+    if all_rows:
+        student_totals = {}
+        for r in all_rows:
+            s_nm = r[1]
+            sc, mx = float(r[5]), float(r[6])
+            pct = (sc / mx) * 100 if mx > 0 else 0
+            if s_nm not in student_totals:
+                student_totals[s_nm] = {"total_pct": 0.0, "count": 0, "total_raw": 0.0}
+            student_totals[s_nm]["total_pct"] += pct
+            student_totals[s_nm]["total_raw"] += sc
+            student_totals[s_nm]["count"] += 1
+
+        ranked_list = []
+        for s_nm, d in student_totals.items():
+            mean_pct = round(d["total_pct"] / d["count"], 1)
+            ranked_list.append((s_nm, d["count"], round(d["total_raw"], 1), mean_pct))
+        ranked_list.sort(key=lambda x: x[3], reverse=True)
+
+        rep_mode = st.radio("Chagua Unachotaka:", [
+            "🏆 Result Slip / Broadsheet (Nafasi ya 1 Mpaka ya Mwisho)",
+            "📋 Report Card ya Mwanafunzi Mmoja (Pamoja na Majina ya Subject Teachers)"
+        ], horizontal=True)
+
+        if rep_mode == "🏆 Result Slip / Broadsheet (Nafasi ya 1 Mpaka ya Mwisho)":
+            st.markdown(f"#### 🏆 Class Result Slip / Merit List — {class_grade} ({term})")
+            slip_table = []
+            for idx_pos, (s_nm, sub_cnt, tot_raw, m_pct) in enumerate(ranked_list, start=1):
+                grade_lbl = "A" if m_pct >= 80 else "B" if m_pct >= 70 else "C" if m_pct >= 60 else "D" if m_pct >= 50 else "E"
+                slip_table.append({
+                    "Position": f"{idx_pos} / {len(ranked_list)}",
+                    "Student Name": s_nm,
+                    "Subjects Done": sub_cnt,
+                    "Total Marks": tot_raw,
+                    "Mean (%)": f"{m_pct}%",
+                    "Mean Grade": grade_lbl
+                })
+            st.table(slip_table)
+
+            slip_text = "\n".join([
+                f"Pos {row['Position']} | {row['Student Name']} | Subjects: {row['Subjects Done']} | Total: {row['Total Marks']} | Mean: {row['Mean (%)']} | Grade: {row['Mean Grade']}"
+                for row in slip_table
+            ])
+            st.download_button(
+                f"📄 Pakua Class Result Slip ya {class_grade} (.docx)",
+                data=make_docx_bytes(f"Official Class Result Slip - {class_grade} ({term})", slip_text),
+                file_name=f"{class_grade.replace(' ', '_')}_Result_Slip.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            )
+        else:
+            students = [x[0] for x in ranked_list]
+            sel_student = st.selectbox("Chagua Mwanafunzi:", students)
+            class_teacher_name = st.text_input("Jina la Mwalimu wa Darasa (Class Teacher):", value=teacher["name"])
+
+            if st.button("📝 Tengeneza Official Report Card ya Mwanafunzi", use_container_width=True):
+                st_records = [r for r in all_rows if r[1] == sel_student]
+                pos_index = next((i + 1 for i, x in enumerate(ranked_list) if x[0] == sel_student), 1)
+                mean_score = next((x[3] for x in ranked_list if x[0] == sel_student), 0.0)
+
+                adm_found = "N/A"
+                conn = get_db()
+                if conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT adm_no FROM school_students WHERE school_code = %s AND full_name ILIKE %s LIMIT 1", (teacher["code"], sel_student))
+                        r_adm = cur.fetchone()
+                        if r_adm:
+                            adm_found = r_adm[0]
+                    conn.close()
+
+                rec_lines = []
+                for r in st_records:
+                    sub_name, sc, mx, wk, subj_teacher = r[3], float(r[5]), float(r[6]), r[7], r[8]
+                    pct = round((sc / mx) * 100, 1)
+                    rec_lines.append(f"- Subject: {sub_name} | Score: {sc}/{mx} ({pct}%) | Subject Teacher: {subj_teacher} | Weak Topic: {wk}")
+
+                with st.spinner(f"Inaandaa Official Report Card ya {sel_student}..."):
+                    rep_prompt = (
+                        f"Generate an official Student Academic Report Card for {teacher['school']} ({country}, {class_grade}, {term}).\n"
+                        f"Student Name: {sel_student}\n"
+                        f"Admission No: {adm_found}\n"
+                        f"Class Position: {pos_index} out of {len(ranked_list)}\n"
+                        f"Overall Mean Score: {mean_score}%\n"
+                        f"Class Teacher: {class_teacher_name}\n\n"
+                        f"VERIFIED SUBJECTS & REAL SUBJECT TEACHERS (STRICT RULE: DO NOT INVENT ANY TEACHER NAMES — USE ONLY THESE EXACT NAMES):\n"
+                        + "\n".join(rec_lines) +
+                        "\n\nFormat as a formal school report card with:\n"
+                        "1. School & Student Header (Name, Adm No, Class, Term, Mean Score, Class Position).\n"
+                        "2. Markdown Table with columns: Subject | Marks | Percentage | Grade | Subject Teacher | Subject Comment.\n"
+                        f"3. Class Teacher's Overall Remarks (signed by {class_teacher_name}) & Principal's Signature Line."
+                    )
+                    rep_out = generate_teacher_ai(rep_prompt, "School Registrar & Academic Dean", country, country, class_grade)
+                    st.markdown(rep_out)
+                    st.download_button(
+                        f"📄 Pakua Report Card ya {sel_student} (.docx)",
+                        data=make_docx_bytes(f"Official Report Card - {sel_student}", rep_out),
+                        file_name=f"{sel_student.replace(' ', '_')}_Report_Card.docx",
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    )
+    else:
+        st.info("Weka alama za wanafunzi kwenye Tab ya 1 au Tab ya 4 kwanza ili kutengeneza Report Cards na Result Slip.")
+with tab6:
+    st.subheader("🏫 Unified School Information, Fees & Inventory Management")
+    m_sec1, m_sec2, m_sec3, m_sec4, m_sec5 = st.tabs([
+        "👨‍🎓 Wanafunzi & Ada (Kwa Darasa)",
         "🗓️ Mahudhurio (Attendance)",
-        "💰 Usimamizi wa Ada (Fees)",
-        "🔐 Usalama & Ripoti za Uongozi"
+        "💰 Sasisha Malipo ya Ada",
+        "📦 Vitu Vipya & Mali za Shule",
+        "🔐 Usalama & Ripoti Kuu"
     ])
 
     with m_sec1:
@@ -541,34 +593,33 @@ with tab6:
             sc3, sc4 = st.columns(2)
             s_parent = sc3.text_input("Namba ya Simu ya Mzazi / Mlezi:")
             s_fee_bill = sc4.number_input("Ada ya Muhula (Fee Billed):", min_value=0.0, value=0.0)
-            if st.form_submit_button("💾 Hifadhi Rekodi ya Mwanafunzi Kwenye Database", use_container_width=True):
+            if st.form_submit_button("💾 Hifadhi Rekodi ya Mwanafunzi", use_container_width=True):
                 if s_adm.strip() and s_fullname.strip():
                     conn = get_db()
                     if conn:
                         try:
                             with conn.cursor() as cur:
                                 cur.execute(
-                                    """INSERT INTO school_students (school_code, adm_no, full_name, class_grade, parent_phone, fee_billed)
-                                       VALUES (%s, %s, %s, %s, %s, %s)""",
+                                    "INSERT INTO school_students (school_code, adm_no, full_name, class_grade, parent_phone, fee_billed) VALUES (%s, %s, %s, %s, %s, %s)",
                                     (teacher["code"], s_adm.strip().upper(), s_fullname.strip(), class_grade, s_parent.strip(), float(s_fee_bill))
                                 )
                             conn.commit()
                             conn.close()
-                            st.success(f"Rekodi ya {s_fullname} ({s_adm.upper()}) imehifadhiwa salama.")
+                            st.success(f"Rekodi ya {s_fullname} ({s_adm.upper()}) imehifadhiwa chini ya {class_grade}.")
                         except Exception:
                             conn.close()
-                            st.error("Namba hii ya usajili (Admission No) tayari ipo shuleni.")
+                            st.error("Namba hii ya usajili tayari ipo shuleni.")
                 else:
                     st.warning("Jaza Namba ya Usajili na Jina Kamili la Mwanafunzi.")
 
-        search_q = st.text_input("🔎 Tafuta Mwanafunzi Papo Hapo (Andika Jina au Admission No):", key="search_st_db")
+        search_q = st.text_input("🔎 Tafuta Mwanafunzi (Andika Jina au Admission No):", key="search_st_db")
         conn = get_db()
         if conn:
             with conn.cursor() as cur:
                 if search_q.strip():
                     like_q = f"%{search_q.strip()}%"
                     cur.execute(
-                        "SELECT adm_no, full_name, class_grade, parent_phone, fee_billed, fee_paid FROM school_students WHERE school_code = %s AND (full_name ILIKE %s OR adm_no ILIKE %s) ORDER BY id DESC",
+                        "SELECT adm_no, full_name, class_grade, parent_phone, fee_billed, fee_paid FROM school_students WHERE school_code = %s AND (full_name ILIKE %s OR adm_no ILIKE %s) ORDER BY class_grade ASC, adm_no ASC",
                         (teacher["code"], like_q, like_q)
                     )
                 else:
@@ -578,12 +629,23 @@ with tab6:
                     )
                 st_list = cur.fetchall()
             conn.close()
+
+            st.markdown(f"#### 📋 Orodha ya Wanafunzi & Ada — {class_grade}")
             if st_list:
+                fee_table = []
                 for adm, fnm, cgr, phn, fb, fp in st_list:
-                    bal = float(fb) - float(fp)
-                    st.write(f"🆔 **{adm}** | **{fnm}** ({cgr}) | Simu ya Mzazi: `{phn or '-'}` | Ada Iliyolipwa: `{fp}/{fb}` (Baki: `{bal}`)")
+                    fee_table.append({
+                        "Adm No": adm,
+                        "Student Name": fnm,
+                        "Class": cgr,
+                        "Parent Phone": phn or "-",
+                        "School Fees": float(fb),
+                        "Paid": float(fp),
+                        "Balance": float(fb) - float(fp)
+                    })
+                st.table(fee_table)
             else:
-                st.info("Hakuna rekodi za wanafunzi zilizopatikana.")
+                st.info("Hakuna rekodi za wanafunzi kwa darasa hili.")
 
     with m_sec2:
         conn = get_db()
@@ -611,9 +673,9 @@ with tab6:
                                 )
                         conn.commit()
                         conn.close()
-                        st.success("Mahudhurio ya leo yamehifadhiwa kwenye mfumo.")
+                        st.success("Mahudhurio ya leo yamehifadhiwa.")
         else:
-            st.info("Sajili wanafunzi wa darasa hili kwenye tab ya 'Sajili & Tafuta Mwanafunzi' kwanza.")
+            st.info("Sajili wanafunzi wa darasa hili kwanza.")
 
     with m_sec3:
         if "Principal" in teacher["role"] or "Head" in teacher["role"]:
@@ -633,20 +695,50 @@ with tab6:
                             conn.commit()
                             conn.close()
                             if updated:
-                                st.success(f"Malipo ya {f_amount} yameongezwa kwa mwanafunzi {f_adm.upper()}.")
+                                st.success(f"Malipo ya {f_amount} yameongezwa kwa {f_adm.upper()}.")
                             else:
-                                st.error("Namba ya usajili haijapatikana shuleni.")
+                                st.error("Namba ya usajili haijapatikana.")
         else:
-            st.warning("🔒 Sehemu ya kusasisha malipo ya ada inaruhusiwa kwa Mkuu wa Shule (Principal / HOD) pekee kwa usalama wa taarifa.")
+            st.warning("🔒 Sehemu ya kusasisha malipo ya ada inaruhusiwa kwa Principal / HOD pekee.")
 
     with m_sec4:
-        st.markdown("#### 🔐 Usalama wa Taarifa & Ripoti Kuu ya Uongozi")
-        st.write(f"- **Nambari ya Usalama ya Shule (School Isolation Code):** `{teacher['code']}` (Hakuna shule nyingine inayoweza kuona data hizi).")
-        st.write(f"- **Kiwango cha Ruhusa (Access Level):** `{teacher['role']}`")
+        st.markdown("#### 📦 Usajili wa Vitu Vipya & Mali za Shule (School Inventory)")
+        with st.form("inv_form"):
+            ic1, ic2, ic3 = st.columns(3)
+            i_name = ic1.text_input("Jina la Kifaa / Kitu Kipya:")
+            i_cat = ic2.selectbox("Aina (Category):", ["Vitabu (Books)", "Vifaa vya Maabara (Lab)", "ICT / Kompyuta", "Samani & Miundombinu", "Chakula & Bohari"])
+            i_qty = ic3.number_input("Idadi (Quantity):", min_value=1, value=1)
+            if st.form_submit_button("💾 Hifadhi Kwenye Rekodi za Shule", use_container_width=True):
+                if i_name.strip():
+                    conn = get_db()
+                    if conn:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "INSERT INTO school_inventory (school_code, item_name, category, quantity, recorded_by) VALUES (%s, %s, %s, %s, %s)",
+                                (teacher["code"], i_name.strip(), i_cat, int(i_qty), teacher["name"])
+                            )
+                        conn.commit()
+                        conn.close()
+                        st.success(f"Kifaa kipya '{i_name}' ({i_qty}) kimehifadhiwa.")
+                        st.rerun()
 
-        if st.button("📑 Tengeneza Ripoti Kuu ya Uongozi wa Shule (Executive School Report)", use_container_width=True):
+        conn = get_db()
+        if conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT item_name, category, quantity, recorded_by, created_at FROM school_inventory WHERE school_code = %s ORDER BY id DESC", (teacher["code"],))
+                inv_rows = cur.fetchall()
+            conn.close()
+            if inv_rows:
+                st.table([{"Kifaa Kipya": r[0], "Aina": r[1], "Idadi": r[2], "Aliyepokea": r[3], "Tarehe": str(r[4])[:10]} for r in inv_rows])
+
+    with m_sec5:
+        st.markdown("#### 🔐 Usalama wa Taarifa & Ripoti Kuu ya Uongozi")
+        st.write(f"- **School Isolation Code:** `{teacher['code']}`")
+        st.write(f"- **Kiwango cha Ruhusa:** `{teacher['role']}`")
+
+        if st.button("📑 Tengeneza Ripoti Kuu ya Uongozi wa Shule", use_container_width=True):
             conn = get_db()
-            st_count, tr_count, att_count = 0, 0, 0
+            st_count, tr_count, att_count, inv_count = 0, 0, 0, 0
             total_billed, total_paid = 0.0, 0.0
             if conn:
                 with conn.cursor() as cur:
@@ -656,31 +748,14 @@ with tab6:
                     tr_count = cur.fetchone()[0]
                     cur.execute("SELECT COUNT(*) FROM school_attendance WHERE school_code = %s", (teacher["code"],))
                     att_count = cur.fetchone()[0]
+                    cur.execute("SELECT COUNT(*) FROM school_inventory WHERE school_code = %s", (teacher["code"],))
+                    inv_count = cur.fetchone()[0]
                 conn.close()
 
             marks_data = fetch_school_marks(teacher["code"], "All Classes")
             exec_prompt = (
                 f"Generate an official Executive School Management Report for {teacher['school']} ({country}, {term}).\n"
-                f"Verified School Database Metrics:\n"
-                f"- Total Enrolled Students: {st_count}\n"
-                f"- Registered Teaching Staff: {tr_count}\n"
-                f"- Attendance Logs Recorded: {att_count}\n"
-                f"- Total Fees Billed: {total_billed} | Total Fees Collected: {total_paid} | Balance: {float(total_billed) - float(total_paid)}\n"
-                f"- Total Academic Assessment Records: {len(marks_data)}\n\n"
-                "Provide a comprehensive administrative summary covering: 1. Enrollment & Staffing Status. "
-                "2. Financial & Fee Collection Overview. 3. Academic & Attendance Monitoring Recommendations for School Leadership."
-            )
-            with st.spinner("Inaandaa ripoti ya uongozi wa shule..."):
-                exec_out = generate_teacher_ai(exec_prompt, "School Principal & Education Management Consultant", country, country, "All School Levels")
-                st.markdown(exec_out)
-                st.download_button(
-                    "📄 Pakua Ripoti ya Uongozi (.docx)",
-                    data=make_docx_bytes(f"Executive School Report - {teacher['school']}", exec_out),
-                    file_name="Executive_School_Report.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                        )
-                    
-
+                        
     
+            
                             
-                
