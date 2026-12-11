@@ -789,6 +789,25 @@ with tab6:
             marks_data = fetch_school_marks(teacher["code"], "All Classes")
             exec_prompt = (
                 f"Generate an official Executive School Management Report for {teacher['school']} ({country}, {term}).\n"
+                f"Verified School Database Metrics:\n"
+                f"- Total Enrolled Students: {st_count}\n"
+                f"- Registered Teaching Staff: {tr_count}\n"
+                f"- Attendance Logs Recorded: {att_count}\n"
+                f"- New Inventory Items Recorded: {inv_count}\n"
+                f"- Total Fees Billed: {total_billed} | Total Fees Collected: {total_paid} | Balance: {float(total_billed) - float(total_paid)}\n"
+                f"- Total Academic Assessment Records: {len(marks_data)}\n\n"
+                "Provide a comprehensive administrative summary covering Enrollment, Fees, Inventory, and Academic Performance."
+            )
+            with st.spinner("Inaandaa ripoti ya uongozi wa shule..."):
+                exec_out = generate_teacher_ai(exec_prompt, "School Principal & Education Management Consultant", country, country, "All School Levels")
+                st.markdown(exec_out)
+                st.download_button(
+                    "📄 Pakua Ripoti ya Uongozi (.docx)",
+                    data=make_docx_bytes(f"Executive School Report - {teacher['school']}", exec_out),
+                    file_name="Executive_School_Report.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                )
+        
                         
     
             
