@@ -245,14 +245,30 @@ def grade_paper_image_with_gemini(img_bytes, mime_type, grading_prompt):
             except Exception:
                 continue
     return "⚠️ Hitilafu: Hakikisha GEMINI_API_KEY mpya ipo kwenye Streamlit Secrets za app hii."
-
 def fetch_youtube_virtual_labs(topic, max_vids=2):
     videos = []
     try:
         with DDGS() as ddgs:
+            res = list(ddgs.videos(f"{topic} science practical lab experiment simulation", max_results=max_vids))
+        for v in res:
+            url = v.get("content") or v.get("embed_url") or ""
+            if "youtube.com" in url or "youtu.be" in url:
+                videos.append((v.get("title", topic), url))
+    except Exception:
+        pass
+    return videos
+
+def fetch_topic_diagrams(topic, max_imgs=3):
+    clean_t = re.sub(r'\b(make\s*a|write\s*a|create\s*a|project|practical|paper\s*\d+|kcse|cbc|notes|exam|past\s*papers?|form\s*\d+|grade\s*\d+)\b', '', topic, flags=re.IGNORECASE).strip()
+    if not clean_t:
+        clean_t = topic
+    try:
+        with DDGS() as ddgs:
+            return list(ddgs.images(f"{clean_t} diagram apparatus anatomy structure wikimedia", region="wt-wt", safesearch="strict", max_results=max_imgs))
+    except Exception:
+        return []
 if "teacher" not in st.session_state:
     st.session_state.teacher = None
-
 if st.session_state.teacher is None:
     st.title("🏫 AI Brain Teachers")
     st.subheader("Mfumo wa Kidijitali wa Walimu & Shule — Ingia au Sajili Shule")
