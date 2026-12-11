@@ -141,6 +141,18 @@ def init_db():
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     );
                 """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS school_budgets (
+                        id SERIAL PRIMARY KEY,
+                        school_code TEXT NOT NULL,
+                        vote_head TEXT NOT NULL,
+                        allocated_amount NUMERIC DEFAULT 0,
+                        spent_amount NUMERIC DEFAULT 0,
+                        term TEXT NOT NULL,
+                        updated_by TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    );
+                """)
             conn.commit()
         except Exception:
             pass
@@ -527,37 +539,51 @@ with tab5:
             mean_pct = round(d["total_pct"] / d["count"], 1)
             ranked_list.append((s_nm, d["count"], round(d["total_raw"], 1), mean_pct))
         ranked_list.sort(key=lambda x: x[3], reverse=True)
-
-        rep_mode = st.radio("Chagua Unachotaka:", [
-            "🏆 Result Slip / Broadsheet (Nafasi ya 1 Mpaka ya Mwisho)",
-            "📋 Report Card ya Mwanafunzi Mmoja (Pamoja na Majina ya Subject Teachers)"
-        ], horizontal=True)
-
         if rep_mode == "🏆 Result Slip / Broadsheet (Nafasi ya 1 Mpaka ya Mwisho)":
-            st.markdown(f"#### 🏆 Class Result Slip / Merit List — {class_grade} ({term})")
+            st.markdown(f"#### 🏆 Class Result Slip / Broadsheet — {class_grade} ({term})")
+
+            # Kusanya masomo yote yaliyofanywa na mwalimu wa kila somo
+            subject_teachers = {}
+            student_sub_scores = {}
+            for r in all_rows:
+                s_nm, sub_nm, sc, mx, t_nm = r[1], r[3].strip(), float(r[5]), float(r[6]), r[8]
+                subject_teachers[sub_nm] = t_nm
+                if s_nm not in student_sub_scores:
+                    student_sub_scores[s_nm] = {}
+                student_sub_scores[s_nm][sub_nm] = f"{round(sc, 1)}/{round(mx, 1)}"
+
+            # Onyesha orodha ya masomo na walimu wao juu ya jedwali
+            st.info("**Masomo & Walimu Husika (Subjects & Subject Teachers):** " + " | ".join([f"**{sub}**: *{tch}*" for sub, tch in subject_teachers.items()]))
+
             slip_table = []
             for idx_pos, (s_nm, sub_cnt, tot_raw, m_pct) in enumerate(ranked_list, start=1):
                 grade_lbl = "A" if m_pct >= 80 else "B" if m_pct >= 70 else "C" if m_pct >= 60 else "D" if m_pct >= 50 else "E"
-                slip_table.append({
+                row_dict = {
                     "Position": f"{idx_pos} / {len(ranked_list)}",
                     "Student Name": s_nm,
-                    "Subjects Done": sub_cnt,
-                    "Total Marks": tot_raw,
-                    "Mean (%)": f"{m_pct}%",
-                    "Mean Grade": grade_lbl
-                })
+                }
+                for sub_nm, tch_nm in subject_teachers.items():
+                    col_header = f"{sub_nm} ({tch_nm})"
+                    row_dict[col_header] = student_sub_scores.get(s_nm, {}).get(sub_nm, "-")
+
+                row_dict["Total Marks"] = tot_raw
+                row_dict["Mean (%)"] = f"{m_pct}%"
+                row_dict["Mean Grade"] = grade_lbl
+                slip_table.append(row_dict)
+
             st.table(slip_table)
 
-            slip_text = "\n".join([
-                f"Pos {row['Position']} | {row['Student Name']} | Subjects: {row['Subjects Done']} | Total: {row['Total Marks']} | Mean: {row['Mean (%)']} | Grade: {row['Mean Grade']}"
-                for row in slip_table
-            ])
+            slip_lines = []
+            for row in slip_table:
+                parts = [f"{k}: {v}" for k, v in row.items()]
+                slip_lines.append(" | ".join(parts))
+
             st.download_button(
                 f"📄 Pakua Class Result Slip ya {class_grade} (.docx)",
-                data=make_docx_bytes(f"Official Class Result Slip - {class_grade} ({term})", slip_text),
+                data=make_docx_bytes(f"Official Class Result Slip - {class_grade} ({term})", "\n".join(slip_lines)),
                 file_name=f"{class_grade.replace(' ', '_')}_Result_Slip.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            )
+                )
         else:
             students = [x[0] for x in ranked_list]
             sel_student = st.selectbox("Chagua Mwanafunzi:", students)
@@ -712,10 +738,46 @@ with tab6:
             st.info("Sajili wanafunzi wa darasa hili kwanza.")
 
     with m_sec3:
+        st.markdown(f"#### 💰 Ufuatiliaji wa Ada za Darasa — {class_grade} (Class Teacher & Admin View)")
+        conn = get_db()
+        if conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT adm_no, full_name, fee_billed, fee_paid FROM school_students WHERE school_code = %s AND class_grade = %s ORDER BY adm_no ASC",
+                    (teacher["code"], class_grade)
+                )
+                class_fees = cur.fetchall()
+            conn.close()
+
+            if class_fees:
+                c_fee_rows = []
+                tot_c_bill, tot_c_paid = 0.0, 0.0
+                for adm, fnm, fb, fp in class_fees:
+                    fb_f, fp_f = float(fb), float(fp)
+                    bal_f = fb_f - fp_f
+                    tot_c_bill += fb_f
+                    tot_c_paid += fp_f
+                    status_txt = "✅ Amemaliza (Cleared)" if bal_f <= 0 else f"⚠️ Ana Deni ({bal_f})"
+                    c_fee_rows.append({
+                        "Adm No": adm,
+                        "Student Name": fnm,
+                        "School Fees": fb_f,
+                        "Paid": fp_f,
+                        "Balance": bal_f,
+                        "Status": status_txt
+                    })
+                st.table(c_fee_rows)
+                st.caption(f"Jumla ya Ada Darasani ({class_grade}): Iliyopangwa = **{tot_c_bill}** | Iliyolipwa = **{tot_c_paid}** | Salio/Deni = **{tot_c_bill - tot_c_paid}**")
+            else:
+                st.info("Hakuna wanafunzi waliosajiliwa kwenye darasa hili bado.")
+
+        st.divider()
         if "Principal" in teacher["role"] or "Head" in teacher["role"]:
+            st.markdown("#### 🏛️ Ofisi ya Mkuu wa Shule (Principal / HOD): Malipo ya Ada & Bajeti Zote za Shule")
             with st.form("fee_update_form"):
-                f_adm = st.text_input("Namba ya Usajili ya Mwanafunzi (Admission No):")
-                f_amount = st.number_input("Kiasi cha Ada Kilicholipwa Sasa:", min_value=0.0, value=0.0)
+                fc1, fc2 = st.columns(2)
+                f_adm = fc1.text_input("Namba ya Usajili ya Mwanafunzi (Admission No):")
+                f_amount = fc2.number_input("Kiasi cha Ada Kilicholipwa Sasa:", min_value=0.0, value=0.0)
                 if st.form_submit_button("💳 Sasisha Malipo ya Ada", use_container_width=True):
                     if f_adm.strip():
                         conn = get_db()
@@ -730,11 +792,56 @@ with tab6:
                             conn.close()
                             if updated:
                                 st.success(f"Malipo ya {f_amount} yameongezwa kwa {f_adm.upper()}.")
+                                st.rerun()
                             else:
-                                st.error("Namba ya usajili haijapatikana.")
-        else:
-            st.warning("🔒 Sehemu ya kusasisha malipo ya ada inaruhusiwa kwa Principal / HOD pekee.")
+                                st.error("Namba ya usajili haijapatikana shuleni.")
 
+            st.markdown("#### 📊 Mpangilio wa Bajeti Zote za Shule (School Budgets & Vote Heads)")
+            with st.form("budget_form"):
+                bc1, bc2, bc3 = st.columns(3)
+                b_head = bc1.selectbox("Kipengele cha Bajeti (Vote Head):", [
+                    "School Fees Revenue (Mapato ya Ada)",
+                    "Food & Boarding (Chakula & Bweni)",
+                    "Books, Lab & ICT (Vitabu & Maabara)",
+                    "Staff Salaries & Wages (Mishahara)",
+                    "Maintenance & Utilities (Umeme, Maji & Ukarabati)",
+                    "Co-Curricular & Transport (Michezo & Usafiri)"
+                ])
+                b_alloc = bc2.number_input("Bajeti Iliyopangwa (Allocated):", min_value=0.0, value=0.0)
+                b_spent = bc3.number_input("Kiasi Kilichotumika (Spent):", min_value=0.0, value=0.0)
+                if st.form_submit_button("💾 Hifadhi / Sasisha Bajeti ya Shule", use_container_width=True):
+                    conn = get_db()
+                    if conn:
+                        with conn.cursor() as cur:
+                            cur.execute(
+                                "INSERT INTO school_budgets (school_code, vote_head, allocated_amount, spent_amount, term, updated_by) VALUES (%s, %s, %s, %s, %s, %s)",
+                                (teacher["code"], b_head, float(b_alloc), float(b_spent), term, teacher["name"])
+                            )
+                        conn.commit()
+                        conn.close()
+                        st.success(f"Bajeti ya '{b_head}' imehifadhiwa.")
+                        st.rerun()
+
+            conn = get_db()
+            if conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT vote_head, allocated_amount, spent_amount, term, updated_by FROM school_budgets WHERE school_code = %s ORDER BY id DESC", (teacher["code"],))
+                    b_rows = cur.fetchall()
+                conn.close()
+                if b_rows:
+                    b_table = []
+                    for vh, al, sp, trm, upb in b_rows:
+                        b_table.append({
+                            "Vote Head (Bajeti)": vh,
+                            "Allocated": float(al),
+                            "Spent": float(sp),
+                            "Balance": float(al) - float(sp),
+                            "Term": trm,
+                            "Updated By": upb
+                        })
+                    st.table(b_table)
+        else:
+            st.info("🔒 Sasisho la malipo ya ada na bajeti kuu za shule (Food, Salaries, Maintenance) linasimamiwa na Principal / HOD pekee.")
     with m_sec4:
         st.markdown("#### 📦 Usajili wa Vitu Vipya & Mali za Shule (School Inventory)")
         with st.form("inv_form"):
