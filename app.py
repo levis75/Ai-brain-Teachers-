@@ -242,6 +242,29 @@ def generate_teacher_ai(user_prompt, role_desc="Master Teacher", country_ctx="Ke
 def grade_paper_image_with_gemini(img_bytes, mime_type, grading_prompt):
     if gemini_client:
         for model_id in ["gemini-3.8-flash", "gemini-3.8-pro", "gemini-3.5-flash", "gemini-flash-latest"]:
+def fetch_youtube_virtual_labs(topic, max_vids=2):
+    videos = []
+    try:
+        with DDGS() as ddgs:
+            res = list(ddgs.videos(f"{topic} science practical lab experiment simulation", max_results=max_vids))
+        for v in res:
+            url = v.get("content") or v.get("embed_url") or ""
+            if "youtube.com" in url or "youtu.be" in url:
+                videos.append((v.get("title", topic), url))
+    except Exception:
+        pass
+    return videos
+
+def fetch_topic_diagrams(topic, max_imgs=3):
+    clean_t = re.sub(r'\b(make\s*a|write\s*a|create\s*a|project|practical|paper\s*\d+|kcse|cbc|notes|exam|past\s*papers?|form\s*\d+|grade\s*\d+)\b', '', topic, flags=re.IGNORECASE).strip()
+    if not clean_t:
+        clean_t = topic
+    try:
+        with DDGS() as ddgs:
+            return list(ddgs.images(f"{clean_t} diagram apparatus anatomy structure wikimedia", region="wt-wt", safesearch="strict", max_results=max_imgs))
+    except Exception:
+        return []
+
 if "teacher" not in st.session_state:
     st.session_state.teacher = None
 
@@ -250,7 +273,6 @@ if st.session_state.teacher is None:
     st.subheader("Mfumo wa Kidijitali wa Walimu & Shule — Ingia au Sajili Shule")
 
     t_in, t_reg = st.tabs(["🔐 Ingia (Teacher Login)", "📝 Sajili Mwalimu / Shule"])
-
     with t_in:
         with st.form("teacher_login"):
             l_email = st.text_input("Barua Pepe (Email):")
