@@ -1,7 +1,9 @@
 streamlit
+google-genai
 groq
-pandas
-pillow
+ddgs
 psycopg2-binary
+python-docx
+
 
 
