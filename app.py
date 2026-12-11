@@ -238,10 +238,23 @@ def generate_teacher_ai(user_prompt, role_desc="Master Teacher", country_ctx="Ke
         return r.choices[0].message.content
     except Exception as e:
         return f"⚠️ Hitilafu ya AI: {e}"
-
 def grade_paper_image_with_gemini(img_bytes, mime_type, grading_prompt):
     if gemini_client:
         for model_id in ["gemini-3.8-flash", "gemini-3.8-pro", "gemini-3.5-flash", "gemini-flash-latest"]:
+            try:
+                resp = gemini_client.models.generate_content(
+                    model=model_id,
+                    contents=[
+                        types.Part.from_bytes(data=img_bytes, mime_type=mime_type),
+                        grading_prompt
+                    ]
+                )
+                if resp and resp.text:
+                    return resp.text
+            except Exception:
+                continue
+    return "⚠️ Hitilafu: Hakikisha GEMINI_API_KEY ipo kwenye Streamlit Secrets."
+
 def fetch_youtube_virtual_labs(topic, max_vids=2):
     videos = []
     try:
@@ -267,7 +280,6 @@ def fetch_topic_diagrams(topic, max_imgs=3):
 
 if "teacher" not in st.session_state:
     st.session_state.teacher = None
-
 if st.session_state.teacher is None:
     st.title("🏫 AI Brain Teachers")
     st.subheader("Mfumo wa Kidijitali wa Walimu & Shule — Ingia au Sajili Shule")
